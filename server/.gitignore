@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Environment Variables (DB URL, JWT Secret, API Keys)
+.env
+.env.*
+!.env.example
+
+# Logs
+logs/
+*.log
+npm-debug.log*
+
+# Build / Dist (Agar TypeScript ya bundler use kar rahe hain)
+dist/
+build/
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Agar server par local folder mein images/files upload kara rahe hain (Optional)
+# uploads/
+# public/temp/

@@ -1,0 +1,714 @@
+import { useEffect, useState } from "react";
+import axios from "axios";
+import {
+  Plus,
+  Shirt,
+  Pencil,
+  Trash2,
+  Search,
+  X,
+  Sparkles,
+  Star,
+  Flame,
+} from "lucide-react";
+import Loader from "../components/common/Loader";
+import Modal from "../components/common/Modal";
+import Toast from "../components/common/Toast";
+import ConfirmModal from "../components/common/ConfirmModal";
+import ProductForm from "../components/products/ProductForm";
+
+const getVariantGallery = (variant) => {
+  if (!variant) return [];
+  if (Array.isArray(variant.images) && variant.images.length > 0) {
+    return variant.images;
+  }
+  return variant.image?.url ? [variant.image] : [];
+};
+
+const Products = () => {
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState("");
+
+  // Store clicked variant key ("color::size") per product
+  const [selectedVariantKeyByProduct, setSelectedVariantKeyByProduct] =
+    useState({});
+
+  // Toast & Delete Confirm Modal States
+  const [toast, setToast] = useState(null);
+  const [deleteTarget, setDeleteTarget] = useState(null);
+  const [deleting, setDeleting] = useState(false);
+
+  // Search, Category & Storefront Section Filter States
+  const [searchTerm, setSearchTerm] = useState("");
+  const [selectedCategory, setSelectedCategory] = useState("");
+  const [selectedSection, setSelectedSection] = useState("all"); // all | newArrival | featured | bestSeller
+
+  // Add / Edit Modal States
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState(null);
+
+  const fetchProducts = async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const productsRes = await axios.get(
+        "http://localhost:5000/api/products",
+        { withCredentials: true }
+      );
+      const categoriesRes = await axios.get(
+        "http://localhost:5000/api/categories",
+        { withCredentials: true }
+      );
+      setProducts(productsRes.data.products || []);
+      setCategories(categoriesRes.data.categories || []);
+    } catch (err) {
+      console.error("Products fetch error:", err);
+      setError(
+        "Failed to load products. Please check if the backend server is running."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchProducts();
+  }, []);
+
+  const preloadProductVariants = (item) => {
+    if (!item?.variants?.length) return;
+    const seen = new Set();
+    item.variants.forEach((v) => {
+      const coverUrl = getVariantGallery(v)[0]?.url;
+      if (coverUrl && !seen.has(coverUrl)) {
+        seen.add(coverUrl);
+        const img = new Image();
+        img.src = coverUrl;
+      }
+    });
+  };
+
+  const getTotalStock = (item) => {
+    let total = 0;
+    if (item.variants && item.variants.length > 0) {
+      for (let i = 0; i < item.variants.length; i++) {
+        total += Number(item.variants[i].stock || 0);
+      }
+    }
+    return total;
+  };
+
+  const getUniqueColorVariants = (variants = []) => {
+    const seen = new Set();
+    return variants.filter((v) => {
+      const key = (v.color || "").trim().toLowerCase();
+      if (!key || seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
+  const getSizesForColor = (variants = [], selectedColor) => {
+    if (!variants.length) return [];
+    const targetColor = (selectedColor || variants[0]?.color || "")
+      .trim()
+      .toLowerCase();
+
+    return variants.filter(
+      (v) => (v.color || "").trim().toLowerCase() === targetColor
+    );
+  };
+
+  const confirmDeleteProduct = async () => {
+    if (!deleteTarget) return;
+    setDeleting(true);
+
+    try {
+      await axios.delete(
+        `http://localhost:5000/api/products/${deleteTarget._id}`,
+        { withCredentials: true }
+      );
+      setToast({
+        type: "success",
+        title: "Garment Removed",
+        message: `"${deleteTarget.name}" has been deleted from your catalog.`,
+      });
+      setDeleteTarget(null);
+      fetchProducts();
+    } catch (err) {
+      console.error("Delete product error:", err);
+      setToast({
+        type: "error",
+        title: "Delete Failed",
+        message: err.response?.data?.message || "Failed to delete product.",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const handleSaveProduct = async (formData) => {
+    setFormError("");
+    setSubmitting(true);
+
+    try {
+      if (editingProduct) {
+        const editedId = editingProduct._id;
+        await axios.put(
+          `http://localhost:5000/api/products/${editedId}`,
+          formData,
+          { withCredentials: true }
+        );
+        setSelectedVariantKeyByProduct((prev) => {
+          const copy = { ...prev };
+          delete copy[editedId];
+          return copy;
+        });
+        setToast({
+          type: "success",
+          title: "Garment Updated",
+          message: "Product changes have been saved successfully.",
+        });
+      } else {
+        await axios.post("http://localhost:5000/api/products", formData, {
+          withCredentials: true,
+        });
+        setToast({
+          type: "success",
+          title: "Garment Created",
+          message: "New product added to your Maison Studio catalog.",
+        });
+      }
+      closeModal();
+      fetchProducts();
+    } catch (error) {
+      console.error("Save product error:", error.response?.data || error);
+      const rawData =
+        typeof error.response?.data === "string" ? error.response.data : "";
+
+      let serverMsg = error.response?.data?.message || "";
+      if (!serverMsg && rawData.includes("File too large")) {
+        serverMsg = "Image file is too large. Please upload a smaller photo.";
+      } else if (!serverMsg && rawData.includes("MulterError")) {
+        serverMsg =
+          "Image upload limit exceeded. Check Multer settings in backend.";
+      }
+
+      setFormError(
+        serverMsg ||
+          error.message ||
+          "Failed to save product. Please try again."
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const openAddModal = () => {
+    setEditingProduct(null);
+    setFormError("");
+    setIsModalOpen(true);
+  };
+
+  const openEditModal = (item) => {
+    setEditingProduct(item);
+    setFormError("");
+    setIsModalOpen(true);
+  };
+
+  const closeModal = () => {
+    setIsModalOpen(false);
+    setEditingProduct(null);
+    setFormError("");
+  };
+
+  const filteredProducts = products.filter((item) => {
+    const matchName =
+      item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+      item.slug.toLowerCase().includes(searchTerm.toLowerCase());
+
+    const matchCategory =
+      selectedCategory === "" || item.category?._id === selectedCategory;
+
+    const matchSection =
+      selectedSection === "all" ||
+      (selectedSection === "newArrival" && item.isNewArrival) ||
+      (selectedSection === "featured" && item.isFeatured) ||
+      (selectedSection === "bestSeller" && item.isBestSeller);
+
+    return matchName && matchCategory && matchSection;
+  });
+
+  if (loading) {
+    return <Loader text="Loading garment catalog..." />;
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Top Header Banner */}
+      <section className="flex flex-col justify-between gap-4 rounded-2xl border border-[#B4AB99]/45 bg-[#F3EDE4] p-6 sm:flex-row sm:items-center">
+        <div>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.2em] text-[#72271D]">
+            Maison Studio Overview
+          </p>
+          <h2 className="mt-1 font-serif text-2xl font-bold text-[#1F201F] sm:text-3xl">
+            All Products ({products.length})
+          </h2>
+        </div>
+
+        <button
+          type="button"
+          onClick={openAddModal}
+          className="inline-flex cursor-pointer items-center justify-center gap-2 rounded-xl bg-[#72271D] px-5 py-3 text-xs font-semibold text-[#FAF6F0] transition hover:bg-[#5A1E16]"
+        >
+          <Plus className="h-4 w-4" />
+          <span>Add New Product</span>
+        </button>
+      </section>
+
+      {/* Page Fetch Error */}
+      {error && (
+        <div className="flex items-center justify-between rounded-xl border border-[#72271D]/30 bg-[#72271D]/10 px-4 py-3 text-xs font-semibold text-[#72271D]">
+          <span>{error}</span>
+          <button
+            type="button"
+            onClick={() => setError("")}
+            className="cursor-pointer text-[#72271D]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* Search, Category & Storefront Section Filter Bar */}
+      <section className="space-y-3 rounded-2xl border border-[#B4AB99]/45 bg-white p-4">
+        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+          <div className="flex flex-1 flex-col gap-3 sm:flex-row">
+            <div className="relative w-full sm:max-w-xs">
+              <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#626560]" />
+              <input
+                type="text"
+                placeholder="Search garment name..."
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+                className="w-full rounded-xl border border-[#B4AB99]/60 bg-[#FAF6F0]/60 py-2.5 pr-4 pl-10 text-xs text-[#1F201F] outline-none transition focus:border-[#72271D] focus:bg-white"
+              />
+            </div>
+
+            <select
+              value={selectedCategory}
+              onChange={(e) => setSelectedCategory(e.target.value)}
+              className="w-full rounded-xl border border-[#B4AB99]/60 bg-[#FAF6F0]/60 px-3.5 py-2.5 text-xs font-medium text-[#1F201F] outline-none transition focus:border-[#72271D] focus:bg-white sm:w-48"
+            >
+              <option value="">All Categories</option>
+              {categories.map((cat) => (
+                <option key={cat._id} value={cat._id}>
+                  {cat.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <p className="text-xs font-medium text-[#626560]">
+            Showing{" "}
+            <span className="font-sans font-bold text-[#1F201F]">
+              {filteredProducts.length}
+            </span>{" "}
+            of{" "}
+            <span className="font-sans font-bold text-[#1F201F]">
+              {products.length}
+            </span>{" "}
+            garments
+          </p>
+        </div>
+
+        {/* 3 Storefront Section Filter Pills */}
+        <div className="flex flex-wrap items-center gap-2 border-t border-[#B4AB99]/25 pt-3">
+          {[
+            { id: "all", label: `All (${products.length})`, icon: null },
+            {
+              id: "newArrival",
+              label: `New Arrivals (${
+                products.filter((p) => p.isNewArrival).length
+              })`,
+              icon: Sparkles,
+            },
+            {
+              id: "featured",
+              label: `Featured (${
+                products.filter((p) => p.isFeatured).length
+              })`,
+              icon: Star,
+            },
+            {
+              id: "bestSeller",
+              label: `Best Sellers (${
+                products.filter((p) => p.isBestSeller).length
+              })`,
+              icon: Flame,
+            },
+          ].map((tab) => {
+            const Icon = tab.icon;
+            const active = selectedSection === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSelectedSection(tab.id)}
+                className={`inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[11px] font-semibold transition ${
+                  active
+                    ? "bg-[#1F201F] text-[#FAF6F0]"
+                    : "bg-[#FAF6F0] text-[#626560] hover:text-[#1F201F]"
+                }`}
+              >
+                {Icon && (
+                  <Icon
+                    className={`h-3 w-3 ${
+                      active ? "text-[#FAF6F0]" : "text-[#72271D]"
+                    }`}
+                  />
+                )}
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Products Grid */}
+      {filteredProducts.length === 0 ? (
+        <div className="rounded-2xl border border-[#B4AB99]/45 bg-white p-12 text-center">
+          <p className="font-serif text-xl font-bold text-[#1F201F]">
+            {searchTerm || selectedCategory || selectedSection !== "all"
+              ? "No matching garments found"
+              : "No garments added yet"}
+          </p>
+          <p className="mt-1 text-xs text-[#626560]">
+            {searchTerm || selectedCategory || selectedSection !== "all"
+              ? "Try adjusting your search query, category, or section filter."
+              : 'Click the "Add New Product" button above to add a new product.'}
+          </p>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+          {filteredProducts.map((item) => {
+            const totalStock = getTotalStock(item);
+            const colorVariants = getUniqueColorVariants(item.variants);
+            const selectedKey = selectedVariantKeyByProduct[item._id];
+
+            const selectedVariant = selectedKey
+              ? item.variants?.find(
+                  (v) =>
+                    `${v.color?.toLowerCase()}::${v.size?.toLowerCase()}` ===
+                    selectedKey
+                ) || null
+              : null;
+
+            const activePriceVariant =
+              selectedVariant || item.variants?.[0] || null;
+            const activePrice = Number(
+              activePriceVariant?.price ?? item.price ?? 0
+            );
+            const activeDiscountPrice =
+              activePriceVariant?.discountPrice !== undefined
+                ? activePriceVariant.discountPrice
+                : item.discountPrice;
+
+            const selectedGallery = getVariantGallery(selectedVariant);
+            const firstColorGallery = getVariantGallery(colorVariants[0]);
+
+            const displayedImageUrl =
+              selectedGallery[0]?.url ||
+              item.images?.[0]?.url ||
+              firstColorGallery[0]?.url ||
+              "";
+
+            const activeColorGalleryCount = selectedVariant
+              ? selectedGallery.length
+              : firstColorGallery.length;
+
+            const sizesForActiveColor = getSizesForColor(
+              item.variants,
+              selectedVariant?.color || colorVariants[0]?.color
+            );
+
+            return (
+              <div
+                key={item._id}
+                onMouseEnter={() => preloadProductVariants(item)}
+                className="flex flex-col overflow-hidden rounded-2xl border border-[#B4AB99]/45 bg-white shadow-[0_4px_20px_rgba(31,32,31,0.03)]"
+              >
+                <div className="relative aspect-[4/5] w-full overflow-hidden bg-[#F3EDE4]/70">
+                  {displayedImageUrl ? (
+                    <img
+                      src={displayedImageUrl}
+                      alt={item.name}
+                      decoding="async"
+                      className="h-full w-full object-cover transition-transform duration-300 hover:scale-105"
+                    />
+                  ) : (
+                    <div className="flex h-full w-full items-center justify-center text-[#626560]">
+                      <Shirt className="h-10 w-10" />
+                    </div>
+                  )}
+
+                  {/* Category Badge */}
+                  <span className="absolute top-3 left-3 rounded-lg bg-[#FAF6F0]/95 px-2.5 py-1 text-[11px] font-semibold text-[#1F201F] shadow-2xs">
+                    {item.category?.name || "Uncategorized"}
+                  </span>
+
+                  {/* Storefront Section Icons */}
+                  {(item.isNewArrival || item.isFeatured || item.isBestSeller) && (
+                    <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
+                      {item.isNewArrival && (
+                        <span
+                          title="New Arrival"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FAF6F0]/95 text-[#72271D] shadow-2xs"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                      {item.isFeatured && (
+                        <span
+                          title="Featured Garment"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FAF6F0]/95 text-[#72271D] shadow-2xs"
+                        >
+                          <Star className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                      {item.isBestSeller && (
+                        <span
+                          title="Best Seller"
+                          className="flex h-6 w-6 items-center justify-center rounded-full bg-[#FAF6F0]/95 text-[#72271D] shadow-2xs"
+                        >
+                          <Flame className="h-3.5 w-3.5" />
+                        </span>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Active Selected Variant Badge */}
+                  {selectedVariant?.color && (
+                    <span className="absolute right-3 bottom-3 inline-flex items-center gap-1.5 rounded-full bg-[#1F201F]/85 px-2.5 py-1 text-[10px] font-semibold text-[#FAF6F0]">
+                      <span
+                        className="h-2 w-2 rounded-full border border-white/40"
+                        style={{
+                          backgroundColor:
+                            selectedVariant.colorCode || "#1F201F",
+                        }}
+                      />
+                      <span>
+                        {selectedVariant.color}
+                        {activeColorGalleryCount > 1
+                          ? ` · ${activeColorGalleryCount} photos`
+                          : ""}
+                      </span>
+                    </span>
+                  )}
+                </div>
+
+                {/* Product Details */}
+                <div className="flex flex-1 flex-col justify-between p-5">
+                  <div>
+                    <div className="flex items-start justify-between gap-2">
+                      <h3 className="font-serif text-xl font-bold text-[#1F201F]">
+                        {item.name}
+                      </h3>
+
+                      {/* Clickable Color Swatch Circles */}
+                      {colorVariants.length > 0 && (
+                        <div className="flex shrink-0 items-center gap-1.5 pt-1">
+                          {colorVariants.map((v, idx) => {
+                            const isSelected =
+                              selectedVariant?.color?.toLowerCase() ===
+                              v.color?.toLowerCase();
+                            return (
+                              <button
+                                key={`${item._id}-swatch-${idx}`}
+                                type="button"
+                                title={
+                                  isSelected
+                                    ? "Click again for default photo"
+                                    : `${v.color} (${v.colorCode || "#1F201F"})`
+                                }
+                                onClick={() =>
+                                  setSelectedVariantKeyByProduct((prev) => {
+                                    if (isSelected) {
+                                      const copy = { ...prev };
+                                      delete copy[item._id];
+                                      return copy;
+                                    }
+                                    return {
+                                      ...prev,
+                                      [item._id]: `${v.color?.toLowerCase()}::${v.size?.toLowerCase()}`,
+                                    };
+                                  })
+                                }
+                                className={`h-4 w-4 cursor-pointer rounded-full border transition ${
+                                  isSelected
+                                    ? "scale-115 border-[#72271D] ring-2 ring-[#72271D]/35"
+                                    : "border-black/25 hover:scale-110"
+                                }`}
+                                style={{
+                                  backgroundColor: v.colorCode || "#1F201F",
+                                }}
+                              />
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+
+                    <p className="mt-1 line-clamp-2 text-xs text-[#626560]">
+                      {item.description}
+                    </p>
+
+                    {/* Available Sizes & Per-Size Stock Row */}
+                    {sizesForActiveColor.length > 0 && (
+                      <div className="mt-3 flex flex-wrap items-center gap-1.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#626560]">
+                          Sizes:
+                        </span>
+                        {sizesForActiveColor.map((szVar, sIdx) => {
+                          const outOfStock = Number(szVar.stock || 0) === 0;
+                          const isCurrentSize =
+                            selectedVariant?.size === szVar.size &&
+                            selectedVariant?.color === szVar.color;
+
+                          return (
+                            <button
+                              key={`${item._id}-size-${sIdx}`}
+                              type="button"
+                              title={`${szVar.color} · Size ${szVar.size}: ₹${
+                                szVar.discountPrice || szVar.price
+                              } (${szVar.stock} in stock)`}
+                              onClick={() =>
+                                setSelectedVariantKeyByProduct((prev) => ({
+                                  ...prev,
+                                  [item._id]: `${szVar.color?.toLowerCase()}::${szVar.size?.toLowerCase()}`,
+                                }))
+                              }
+                              className={`cursor-pointer rounded-md border px-2 py-0.5 font-sans text-[10px] font-semibold transition ${
+                                outOfStock
+                                  ? "border-[#B4AB99]/30 bg-[#F3EDE4]/40 text-[#626560]/50 line-through"
+                                  : isCurrentSize
+                                  ? "border-[#1F201F] bg-[#1F201F] text-[#FAF6F0]"
+                                  : "border-[#B4AB99]/60 bg-[#FAF6F0] text-[#1F201F] hover:border-[#72271D]"
+                              }`}
+                            >
+                              {szVar.size}{" "}
+                              <span className="opacity-70">({szVar.stock})</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    {/* Price & Stock Row (Updates dynamically with selected Color + Size) */}
+                    <div className="mt-4 flex items-center justify-between border-t border-[#B4AB99]/25 pt-4">
+                      <div>
+                        {activeDiscountPrice ? (
+                          <div className="flex items-center gap-2">
+                            <span className="font-sans text-base font-bold text-[#1F201F]">
+                              ₹{activeDiscountPrice}
+                            </span>
+                            <span className="font-sans text-xs text-[#626560] line-through">
+                              ₹{activePrice}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="font-sans text-base font-bold text-[#1F201F]">
+                            ₹{activePrice}
+                          </span>
+                        )}
+                      </div>
+
+                      <span
+                        className={`rounded-full px-2.5 py-1 font-sans text-[11px] font-semibold ${
+                          totalStock === 0
+                            ? "bg-[#72271D]/12 text-[#72271D]"
+                            : totalStock <= 5
+                            ? "bg-amber-100 text-amber-800"
+                            : "bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {totalStock === 0
+                          ? "Out of Stock"
+                          : totalStock <= 5
+                          ? `Low Stock (${totalStock})`
+                          : `${totalStock} in stock`}
+                      </span>
+                    </div>
+
+                    {/* Edit & Delete Buttons */}
+                    <div className="mt-4 flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(item)}
+                        className="flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#B4AB99]/60 bg-[#FAF6F0] py-2.5 text-xs font-semibold text-[#1F201F] transition hover:border-[#72271D] hover:text-[#72271D]"
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
+                        <span>Edit</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setDeleteTarget(item)}
+                        className="inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-xl border border-[#72271D]/30 bg-[#72271D]/8 px-3.5 py-2.5 text-xs font-semibold text-[#72271D] transition hover:bg-[#72271D] hover:text-[#FAF6F0]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>Delete</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Wide Add / Edit Product Modal */}
+      <Modal
+        isOpen={isModalOpen}
+        isClose={closeModal}
+        subtitle={editingProduct ? "Update Garment" : "New Garment"}
+        title={editingProduct ? "Edit Product" : "Add New Product"}
+        maxWidth="max-w-5xl"
+      >
+        <ProductForm
+          categories={categories}
+          initialData={editingProduct}
+          onSubmit={handleSaveProduct}
+          onCancel={closeModal}
+          submitting={submitting}
+          error={formError}
+        />
+      </Modal>
+
+      {/* Delete Confirmation Modal */}
+      <ConfirmModal
+        isOpen={Boolean(deleteTarget)}
+        subtitle="Remove Garment"
+        title="Delete Product"
+        message={`Are you sure you want to delete "${deleteTarget?.name}"? This action cannot be undone.`}
+        confirmText="Delete Product"
+        loading={deleting}
+        onConfirm={confirmDeleteProduct}
+        onCancel={() => setDeleteTarget(null)}
+      />
+
+      {/* Floating Toast Notification */}
+      <Toast toast={toast} onClose={() => setToast(null)} />
+    </div>
+  );
+};
+
+export default Products;

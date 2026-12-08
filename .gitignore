@@ -1,0 +1,21 @@
+# Deeply nested dependencies aur env files ko ignore karne ke liye
+**/node_modules/
+**/.env
+**/.env.*
+!**/.env.example
+
+# Builds aur logs
+**/dist/
+**/build/
+**/.next/
+**/out/
+**/logs/
+**/*.log
+
+# OS files
+**/.DS_Store
+
+# Docker (abhi push nahi karna)
+docker-compose.yml
+**/Dockerfile
+**/.dockerignore
