@@ -45,14 +45,14 @@ const Products = () => {
   // Search, Category & Storefront Section Filter States
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
-  const [selectedSection, setSelectedSection] = useState("all"); // all | newArrival | featured | bestSeller
+  const [selectedSection, setSelectedSection] = useState("all");
 
   // Add / Edit Modal States
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
 
-  const fetchProducts = async () => {
-    setLoading(true);
+  const fetchProducts = async (showLoader = true) => {
+    if (showLoader) setLoading(true);
     setError("");
 
     try {
@@ -72,12 +72,12 @@ const Products = () => {
         "Failed to load products. Please check if the backend server is running."
       );
     } finally {
-      setLoading(false);
+      if (showLoader) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchProducts();
+    fetchProducts(true);
   }, []);
 
   const preloadProductVariants = (item) => {
@@ -139,7 +139,7 @@ const Products = () => {
         message: `"${deleteTarget.name}" has been deleted from your catalog.`,
       });
       setDeleteTarget(null);
-      fetchProducts();
+      await fetchProducts(false);
     } catch (err) {
       console.error("Delete product error:", err);
       setToast({
@@ -185,7 +185,7 @@ const Products = () => {
         });
       }
       closeModal();
-      fetchProducts();
+      await fetchProducts(false);
     } catch (error) {
       console.error("Save product error:", error.response?.data || error);
       const rawData =
@@ -233,7 +233,9 @@ const Products = () => {
       item.slug.toLowerCase().includes(searchTerm.toLowerCase());
 
     const matchCategory =
-      selectedCategory === "" || item.category?._id === selectedCategory;
+      selectedCategory === "" ||
+      item.category?._id === selectedCategory ||
+      item.subCategory?._id === selectedCategory;
 
     const matchSection =
       selectedSection === "all" ||
@@ -306,11 +308,13 @@ const Products = () => {
               className="w-full rounded-xl border border-[#B4AB99]/60 bg-[#FAF6F0]/60 px-3.5 py-2.5 text-xs font-medium text-[#1F201F] outline-none transition focus:border-[#72271D] focus:bg-white sm:w-48"
             >
               <option value="">All Categories</option>
-              {categories.map((cat) => (
-                <option key={cat._id} value={cat._id}>
-                  {cat.name}
-                </option>
-              ))}
+              {categories
+                .filter((cat) => cat.categoryType !== "heading")
+                .map((cat) => (
+                  <option key={cat._id} value={cat._id}>
+                    {cat.name}
+                  </option>
+                ))}
             </select>
           </div>
 
@@ -459,11 +463,15 @@ const Products = () => {
 
                   {/* Category Badge */}
                   <span className="absolute top-3 left-3 rounded-lg bg-[#FAF6F0]/95 px-2.5 py-1 text-[11px] font-semibold text-[#1F201F] shadow-2xs">
-                    {item.category?.name || "Uncategorized"}
+                    {[item.category?.name, item.subCategory?.name]
+                      .filter(Boolean)
+                      .join(" · ") || "Uncategorized"}
                   </span>
 
                   {/* Storefront Section Icons */}
-                  {(item.isNewArrival || item.isFeatured || item.isBestSeller) && (
+                  {(item.isNewArrival ||
+                    item.isFeatured ||
+                    item.isBestSeller) && (
                     <div className="absolute bottom-3 left-3 flex items-center gap-1.5">
                       {item.isNewArrival && (
                         <span
@@ -611,7 +619,7 @@ const Products = () => {
                   </div>
 
                   <div>
-                    {/* Price & Stock Row (Updates dynamically with selected Color + Size) */}
+                    {/* Price & Stock Row */}
                     <div className="mt-4 flex items-center justify-between border-t border-[#B4AB99]/25 pt-4">
                       <div>
                         {activeDiscountPrice ? (

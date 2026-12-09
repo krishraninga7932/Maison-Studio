@@ -20,18 +20,23 @@ const categorySchema = new mongoose.Schema(
       trim: true,
       default: "",
     },
-    // null = Main Category (e.g. Women, Men, Kids)
-    // ObjectId = Subcategory (e.g. Sweatpants under Women)
+    // "main" = Top Header Category (Women, Men)
+    // "heading" = Mega Menu Column Heading (Apparel, Footwear, Jewelry)
+    // "subcategory" = Subcategory Link under a Heading (Sweaters, Jeans)
+    categoryType: {
+      type: String,
+      enum: ["main", "heading", "subcategory"],
+      default: "main",
+    },
     parentCategory: {
       type: mongoose.Schema.Types.ObjectId,
       ref: "Category",
       default: null,
     },
-    // Subcategory kis column ke neeche dikhegi (e.g. "Apparel", "Bags & Accessories", "Footwear")
-    menuGroup: {
-      type: String,
-      trim: true,
-      default: "Apparel",
+    headingCategory: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Category",
+      default: null,
     },
     showInHeader: {
       type: Boolean,
@@ -41,7 +46,6 @@ const categorySchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
-    // Optional editorial card (baad mein Header Mega Menu ke right side ke liye)
     promoBanner: {
       imageUrl: {
         type: String,

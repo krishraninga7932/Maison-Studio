@@ -5,6 +5,34 @@ const cloudinary = require("../config/cloudinary");
 
 const toBool = (val) => val === true || val === "true";
 
+// Auto-generates unique product slug (-2, -3...) if duplicate exists
+const generateUniqueSlug = async (rawSlug, excludeId = null) => {
+  const baseSlug = String(rawSlug || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+
+  if (!baseSlug) return "";
+
+  let candidate = baseSlug;
+  let counter = 2;
+
+  while (
+    await Product.exists({
+      slug: candidate,
+      ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    })
+  ) {
+    candidate = `${baseSlug}-${counter}`;
+    counter += 1;
+  }
+
+  return candidate;
+};
+
 // Category/Subcategory query param ko ObjectId ya slug dono se resolve karo
 const resolveCategoryId = async (idOrSlug) => {
   if (!idOrSlug) return null;
@@ -136,14 +164,11 @@ const createProduct = async (req, res) => {
       });
     }
 
-    const existingProduct = await Product.findOne({
-      slug: slug.toLowerCase().trim(),
-    });
-
-    if (existingProduct) {
-      return res.status(409).json({
+    const uniqueSlug = await generateUniqueSlug(slug);
+    if (!uniqueSlug) {
+      return res.status(400).json({
         success: false,
-        message: "Product with this slug already exists",
+        message: "Please provide a valid product slug",
       });
     }
 
@@ -182,7 +207,7 @@ const createProduct = async (req, res) => {
 
     const product = await Product.create({
       name: name.trim(),
-      slug: slug.toLowerCase().trim(),
+      slug: uniqueSlug,
       description: description.trim(),
       category,
       subCategory: normalizedSubCat,
@@ -292,7 +317,7 @@ const getProducts = async (req, res) => {
 
     const products = await Product.find(filter)
       .populate("category", "name slug")
-      .populate("subCategory", "name slug menuGroup")
+      .populate("subCategory", "name slug")
       .sort(sortObj);
 
     return res.status(200).json({
@@ -314,7 +339,7 @@ const getProductById = async (req, res) => {
     const { id } = req.params;
     const product = await Product.findById(id)
       .populate("category", "name slug")
-      .populate("subCategory", "name slug menuGroup");
+      .populate("subCategory", "name slug");
 
     if (!product) {
       return res.status(404).json({
@@ -360,17 +385,17 @@ const updateProduct = async (req, res) => {
       });
     }
 
-    if (slug && slug.toLowerCase().trim() !== product.slug) {
-      const existingProduct = await Product.findOne({
-        slug: slug.toLowerCase().trim(),
-        _id: { $ne: id },
-      });
-
-      if (existingProduct) {
-        return res.status(409).json({
-          success: false,
-          message: "Product with this slug already exists",
-        });
+    if (slug !== undefined && slug.trim() !== "") {
+      const incomingSlug = slug.toLowerCase().trim();
+      if (incomingSlug !== product.slug) {
+        const uniqueSlug = await generateUniqueSlug(incomingSlug, id);
+        if (!uniqueSlug) {
+          return res.status(400).json({
+            success: false,
+            message: "Please provide a valid product slug",
+          });
+        }
+        product.slug = uniqueSlug;
       }
     }
 
@@ -404,7 +429,6 @@ const updateProduct = async (req, res) => {
     const newlyUploadedImages = await uploadFilesToCloudinary(req.files);
 
     if (name !== undefined) product.name = name.trim();
-    if (slug !== undefined) product.slug = slug.toLowerCase().trim();
     if (description !== undefined) product.description = description.trim();
     if (isActive !== undefined) product.isActive = toBool(isActive);
     if (isNewArrival !== undefined) product.isNewArrival = toBool(isNewArrival);

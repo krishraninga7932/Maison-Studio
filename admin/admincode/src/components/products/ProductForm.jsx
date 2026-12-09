@@ -12,6 +12,7 @@ import {
   Sparkles,
   Star,
   Flame,
+  RefreshCw,
 } from "lucide-react";
 
 const STANDARD_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
@@ -248,6 +249,7 @@ const ProductForm = ({
   const mainCategories = categories.filter((c) => !c.parentCategory);
   const availableSubCategories = categories.filter(
     (c) =>
+      c.categoryType !== "heading" &&
       c.parentCategory &&
       String(c.parentCategory?._id || c.parentCategory) === String(category)
   );
@@ -310,7 +312,9 @@ const ProductForm = ({
       .toLowerCase()
       .trim()
       .replace(/[^a-z0-9\s-]/g, "")
-      .replace(/\s+/g, "-");
+      .replace(/\s+/g, "-")
+      .replace(/-+/g, "-")
+      .replace(/^-|-$/g, "");
   };
 
   const handleNameChange = (e) => {
@@ -319,6 +323,11 @@ const ProductForm = ({
     if (!initialData) {
       setSlug(makeSlug(typedName));
     }
+  };
+
+  const handleSyncSlugFromName = () => {
+    setSlug(makeSlug(name));
+    setValidationError("");
   };
 
   const handleMainCategoryChange = (newCatId) => {
@@ -861,9 +870,22 @@ const ProductForm = ({
           </div>
 
           <div>
-            <label className="mb-1.5 block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#626560]">
-              URL Slug *
-            </label>
+            <div className="mb-1.5 flex items-center justify-between gap-2">
+              <label className="block text-[11px] font-semibold uppercase tracking-[0.12em] text-[#626560]">
+                URL Slug *
+              </label>
+              {initialData && (
+                <button
+                  type="button"
+                  onClick={handleSyncSlugFromName}
+                  title="Regenerate slug from current garment name"
+                  className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-[#F3EDE4] px-2 py-0.5 text-[10px] font-semibold text-[#72271D] transition hover:bg-[#72271D] hover:text-[#FAF6F0]"
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  <span>Sync from Name</span>
+                </button>
+              )}
+            </div>
             <input
               type="text"
               placeholder="everyday-fleece-sweatpants"
@@ -871,6 +893,11 @@ const ProductForm = ({
               onChange={(e) => setSlug(e.target.value)}
               className="w-full rounded-xl border border-[#B4AB99]/60 bg-white px-3.5 py-2.5 text-sm text-[#1F201F] outline-none transition focus:border-[#72271D]"
             />
+            <p className="mt-1 text-[10px] text-[#626560]">
+              {initialData
+                ? "Existing URL safe rakhta hai — change karne ke liye 'Sync from Name' dabayein"
+                : "Auto-fills as you type Name (duplicates auto-get -2, -3)"}
+            </p>
           </div>
 
           <div>
@@ -910,7 +937,9 @@ const ProductForm = ({
               </option>
               {availableSubCategories.map((sub) => (
                 <option key={sub._id} value={sub._id}>
-                  {sub.name} ({sub.menuGroup || "Apparel"})
+                  {sub.headingCategory?.name
+                    ? `${sub.name} (${sub.headingCategory.name})`
+                    : sub.name}
                 </option>
               ))}
             </select>

@@ -245,7 +245,7 @@ const CategoryForm = ({
             : initialData
             ? "Save Changes"
             : "Create Category"}
-        </button>
+        </button> 
       </div>
     </form>
   );

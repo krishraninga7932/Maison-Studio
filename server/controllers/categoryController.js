@@ -1,8 +1,61 @@
 const Category = require("../models/Category");
+const cloudinary = require("../config/cloudinary");
 
 const toBool = (val, fallback = true) => {
   if (val === undefined || val === null || val === "") return fallback;
   return val === true || val === "true";
+};
+
+const normalizeObjectId = (val) => {
+  if (!val || val === "null" || val === "undefined" || val === "") return null;
+  return val;
+};
+
+// Auto-generates unique slug (-2, -3...) if a duplicate exists
+const generateUniqueSlug = async (rawSlug, excludeId = null) => {
+  const baseSlug = String(rawSlug || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9\s-]/g, "")
+    .replace(/\s+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-|-$/g, "");
+
+  if (!baseSlug) return "";
+
+  let candidate = baseSlug;
+  let counter = 2;
+
+  while (
+    await Category.exists({
+      slug: candidate,
+      ...(excludeId ? { _id: { $ne: excludeId } } : {}),
+    })
+  ) {
+    candidate = `${baseSlug}-${counter}`;
+    counter += 1;
+  }
+
+  return candidate;
+};
+
+const uploadPromoImageToCloudinary = (file) =>
+  new Promise((resolve, reject) => {
+    const stream = cloudinary.uploader.upload_stream(
+      { folder: "maison-ecommerce/categories" },
+      (error, result) => {
+        if (error) reject(error);
+        else resolve(result);
+      }
+    );
+    stream.end(file.buffer);
+  });
+
+const getUploadedPromoFile = (req) => {
+  if (req.file) return req.file;
+  if (Array.isArray(req.files) && req.files.length > 0) return req.files[0];
+  if (req.files?.promoImage?.[0]) return req.files.promoImage[0];
+  return null;
 };
 
 const createCategory = async (req, res) => {
@@ -11,11 +64,14 @@ const createCategory = async (req, res) => {
       name,
       slug,
       description,
+      categoryType,
       parentCategory,
-      menuGroup,
+      headingCategory,
       showInHeader,
       sortOrder,
       promoBanner,
+      promoTitle,
+      promoLink,
       isActive,
     } = req.body;
 
@@ -26,45 +82,124 @@ const createCategory = async (req, res) => {
       });
     }
 
-    const cleanSlug = slug.toLowerCase().trim();
-    const existing = await Category.findOne({ slug: cleanSlug });
-    if (existing) {
-      return res.status(409).json({
+    const uniqueSlug = await generateUniqueSlug(slug);
+    if (!uniqueSlug) {
+      return res.status(400).json({
         success: false,
-        message: "Category with this slug already exists",
+        message: "Please provide a valid URL slug",
       });
     }
 
-    // Empty string ya "null" aaye toh main category (null) maano
-    const normalizedParent =
-      parentCategory && parentCategory !== "null" ? parentCategory : null;
+    let normalizedParent = normalizeObjectId(parentCategory);
+    let normalizedHeading = normalizeObjectId(headingCategory);
 
-    if (normalizedParent) {
+    let resolvedType = categoryType;
+    if (!["main", "heading", "subcategory"].includes(resolvedType)) {
+      resolvedType =
+        normalizedParent || normalizedHeading ? "subcategory" : "main";
+    }
+
+    if (resolvedType === "main") {
+      normalizedParent = null;
+      normalizedHeading = null;
+    } else if (resolvedType === "heading") {
+      normalizedHeading = null;
+      if (!normalizedParent) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a Main Category for this heading",
+        });
+      }
       const parentDoc = await Category.findById(normalizedParent);
       if (!parentDoc) {
         return res.status(404).json({
           success: false,
-          message: "Selected parent category not found",
+          message: "Selected Main Category not found",
+        });
+      }
+    } else if (resolvedType === "subcategory") {
+      if (normalizedHeading) {
+        const headingDoc = await Category.findById(normalizedHeading);
+        if (!headingDoc) {
+          return res.status(404).json({
+            success: false,
+            message: "Selected Heading not found",
+          });
+        }
+        if (!normalizedParent && headingDoc.parentCategory) {
+          normalizedParent = headingDoc.parentCategory;
+        }
+      }
+
+      if (!normalizedParent) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a Main Category for this subcategory",
+        });
+      }
+
+      const parentDoc = await Category.findById(normalizedParent);
+      if (!parentDoc) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected Main Category not found",
         });
       }
     }
 
+    // Auto-assign next sortOrder so first-added stays at top & new items append at bottom
+    let finalSortOrder;
+    if (sortOrder !== undefined && sortOrder !== null && sortOrder !== "") {
+      finalSortOrder = Number(sortOrder);
+    } else {
+      const lastSibling = await Category.findOne({
+        categoryType: resolvedType,
+        parentCategory: normalizedParent,
+        headingCategory: normalizedHeading,
+      })
+        .sort({ sortOrder: -1 })
+        .select("sortOrder");
+
+      finalSortOrder = lastSibling ? (lastSibling.sortOrder ?? 0) + 1 : 0;
+    }
+
+    let cleanPromoBanner = { imageUrl: "", title: "", link: "" };
+    if (resolvedType === "main") {
+      let imageUrl = (promoBanner?.imageUrl || "").trim();
+      const uploadedFile = getUploadedPromoFile(req);
+      if (uploadedFile) {
+        const uploaded = await uploadPromoImageToCloudinary(uploadedFile);
+        imageUrl = uploaded.secure_url;
+      }
+
+      const title =
+        promoTitle !== undefined
+          ? String(promoTitle).trim()
+          : (promoBanner?.title || "").trim();
+      const link =
+        promoLink !== undefined
+          ? String(promoLink).trim()
+          : (promoBanner?.link || "").trim();
+
+      cleanPromoBanner = { imageUrl, title, link };
+    }
+
     const category = await Category.create({
       name: name.trim(),
-      slug: cleanSlug,
+      slug: uniqueSlug,
       description: description ? description.trim() : "",
+      categoryType: resolvedType,
       parentCategory: normalizedParent,
-      menuGroup: menuGroup ? menuGroup.trim() : "Apparel",
+      headingCategory: normalizedHeading,
       showInHeader: toBool(showInHeader, true),
-      sortOrder: Number(sortOrder || 0),
-      promoBanner: promoBanner || { imageUrl: "", title: "", link: "" },
+      sortOrder: finalSortOrder,
+      promoBanner: cleanPromoBanner,
       isActive: toBool(isActive, true),
     });
 
-    const populated = await Category.findById(category._id).populate(
-      "parentCategory",
-      "name slug"
-    );
+    const populated = await Category.findById(category._id)
+      .populate("parentCategory", "name slug categoryType")
+      .populate("headingCategory", "name slug categoryType");
 
     return res.status(201).json({
       success: true,
@@ -82,16 +217,21 @@ const createCategory = async (req, res) => {
 
 const getCategories = async (req, res) => {
   try {
-    const { parentOnly, parentId, activeOnly } = req.query;
+    const { parentOnly, parentId, headingId, categoryType, activeOnly } =
+      req.query;
     const filter = {};
 
     if (parentOnly === "true") filter.parentCategory = null;
     if (parentId) filter.parentCategory = parentId;
+    if (headingId) filter.headingCategory = headingId;
+    if (categoryType) filter.categoryType = categoryType;
     if (activeOnly === "true") filter.isActive = true;
 
+    // Sort by custom sortOrder first, then creation order (first added = top)
     const categories = await Category.find(filter)
-      .populate("parentCategory", "name slug")
-      .sort({ name:1 });
+      .populate("parentCategory", "name slug categoryType")
+      .populate("headingCategory", "name slug categoryType")
+      .sort({ sortOrder: 1, createdAt: 1 });
 
     return res.status(200).json({
       success: true,
@@ -107,53 +247,72 @@ const getCategories = async (req, res) => {
   }
 };
 
-// Nested tree API: Shop sidebar aur baad mein Header Mega Menu dono ke kaam aayega
 const getCategoryTree = async (req, res) => {
   try {
     const allActive = await Category.find({ isActive: true }).sort({
-      name: 1,
+      sortOrder: 1,
+      createdAt: 1,
     });
 
-    const parents = allActive.filter((c) => !c.parentCategory);
+    const mains = allActive.filter((c) => !c.parentCategory);
     const children = allActive.filter((c) => c.parentCategory);
 
-    const tree = parents.map((parent) => {
-      const subCats = children.filter(
-        (child) => String(child.parentCategory) === String(parent._id)
+    const tree = mains.map((mainCat) => {
+      const mainId = String(mainCat._id);
+      const deptChildren = children.filter(
+        (c) => String(c.parentCategory) === mainId
       );
 
-      // Subcategories ko menuGroup ("Apparel", "Accessories", etc.) ke hisab se group karo
-      const groupsMap = {};
-      for (const sub of subCats) {
-        const groupName = sub.menuGroup || "Apparel";
-        if (!groupsMap[groupName]) {
-          groupsMap[groupName] = [];
-        }
-        groupsMap[groupName].push({
-          _id: sub._id,
-          name: sub.name,
-          slug: sub.slug,
-          menuGroup: groupName,
-        });
-      }
+      const headings = deptChildren
+        .filter((c) => c.categoryType === "heading")
+        .map((headingDoc) => {
+          const items = deptChildren
+            .filter(
+              (sub) =>
+                sub.categoryType !== "heading" &&
+                String(sub.headingCategory) === String(headingDoc._id)
+            )
+            .map((s) => ({
+              _id: s._id,
+              name: s.name,
+              slug: s.slug,
+            }));
 
-      return {
-        _id: parent._id,
-        name: parent.name,
-        slug: parent.slug,
-        showInHeader: parent.showInHeader,
-        sortOrder: parent.sortOrder,
-        promoBanner: parent.promoBanner,
-        subCategories: subCats.map((s) => ({
+          return {
+            _id: headingDoc._id,
+            name: headingDoc.name,
+            slug: headingDoc.slug,
+            items,
+          };
+        });
+
+      const directLinks = deptChildren
+        .filter((c) => c.categoryType !== "heading" && !c.headingCategory)
+        .map((s) => ({
           _id: s._id,
           name: s.name,
           slug: s.slug,
-          menuGroup: s.menuGroup || "Apparel",
-        })),
-        menuGroups: Object.entries(groupsMap).map(([groupName, items]) => ({
-          groupName,
-          items,
-        })),
+        }));
+
+      const allSubCategories = deptChildren
+        .filter((c) => c.categoryType !== "heading")
+        .map((s) => ({
+          _id: s._id,
+          name: s.name,
+          slug: s.slug,
+          headingCategory: s.headingCategory || null,
+        }));
+
+      return {
+        _id: mainCat._id,
+        name: mainCat.name,
+        slug: mainCat.slug,
+        showInHeader: mainCat.showInHeader,
+        sortOrder: mainCat.sortOrder,
+        promoBanner: mainCat.promoBanner,
+        headings,
+        directLinks,
+        subCategories: allSubCategories,
       };
     });
 
@@ -173,10 +332,10 @@ const getCategoryTree = async (req, res) => {
 
 const getCategoryById = async (req, res) => {
   try {
-    const category = await Category.findById(req.params.id).populate(
-      "parentCategory",
-      "name slug"
-    );
+    const category = await Category.findById(req.params.id)
+      .populate("parentCategory", "name slug categoryType")
+      .populate("headingCategory", "name slug categoryType");
+
     if (!category) {
       return res.status(404).json({
         success: false,
@@ -204,11 +363,15 @@ const updateCategory = async (req, res) => {
       name,
       slug,
       description,
+      categoryType,
       parentCategory,
-      menuGroup,
+      headingCategory,
       showInHeader,
       sortOrder,
       promoBanner,
+      promoTitle,
+      promoLink,
+      removePromoImage,
       isActive,
     } = req.body;
 
@@ -221,59 +384,147 @@ const updateCategory = async (req, res) => {
     }
 
     if (slug && slug.toLowerCase().trim() !== category.slug) {
-      const duplicate = await Category.findOne({
-        slug: slug.toLowerCase().trim(),
-        _id: { $ne: id },
-      });
-      if (duplicate) {
-        return res.status(409).json({
-          success: false,
-          message: "Category with this slug already exists",
-        });
-      }
-      category.slug = slug.toLowerCase().trim();
-    }
-
-    if (parentCategory !== undefined) {
-      const normalizedParent =
-        parentCategory && parentCategory !== "null" ? parentCategory : null;
-
-      if (normalizedParent && String(normalizedParent) === String(id)) {
+      const uniqueSlug = await generateUniqueSlug(slug, id);
+      if (!uniqueSlug) {
         return res.status(400).json({
           success: false,
-          message: "A category cannot be its own parent",
+          message: "Please provide a valid URL slug",
         });
       }
+      category.slug = uniqueSlug;
+    }
 
-      if (normalizedParent) {
-        const parentDoc = await Category.findById(normalizedParent);
-        if (!parentDoc) {
+    const nextType = ["main", "heading", "subcategory"].includes(categoryType)
+      ? categoryType
+      : category.categoryType ||
+        (category.parentCategory ? "subcategory" : "main");
+
+    let nextParent =
+      parentCategory !== undefined
+        ? normalizeObjectId(parentCategory)
+        : category.parentCategory;
+
+    let nextHeading =
+      headingCategory !== undefined
+        ? normalizeObjectId(headingCategory)
+        : category.headingCategory;
+
+    if (nextParent && String(nextParent) === String(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "A category cannot be its own parent",
+      });
+    }
+
+    if (nextHeading && String(nextHeading) === String(id)) {
+      return res.status(400).json({
+        success: false,
+        message: "A category cannot be its own heading",
+      });
+    }
+
+    if (nextType === "main") {
+      nextParent = null;
+      nextHeading = null;
+    } else if (nextType === "heading") {
+      nextHeading = null;
+      if (!nextParent) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a Main Category for this heading",
+        });
+      }
+      const parentDoc = await Category.findById(nextParent);
+      if (!parentDoc) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected Main Category not found",
+        });
+      }
+    } else if (nextType === "subcategory") {
+      if (nextHeading) {
+        const headingDoc = await Category.findById(nextHeading);
+        if (!headingDoc) {
           return res.status(404).json({
             success: false,
-            message: "Selected parent category not found",
+            message: "Selected Heading not found",
           });
+        }
+        if (!nextParent && headingDoc.parentCategory) {
+          nextParent = headingDoc.parentCategory;
         }
       }
 
-      category.parentCategory = normalizedParent;
+      if (!nextParent) {
+        return res.status(400).json({
+          success: false,
+          message: "Please select a Main Category for this subcategory",
+        });
+      }
+
+      const parentDoc = await Category.findById(nextParent);
+      if (!parentDoc) {
+        return res.status(404).json({
+          success: false,
+          message: "Selected Main Category not found",
+        });
+      }
     }
+
+    category.categoryType = nextType;
+    category.parentCategory = nextParent;
+    category.headingCategory = nextHeading;
 
     if (name !== undefined) category.name = name.trim();
     if (description !== undefined) category.description = description.trim();
-    if (menuGroup !== undefined)
-      category.menuGroup = menuGroup.trim() || "Apparel";
     if (showInHeader !== undefined)
       category.showInHeader = toBool(showInHeader, true);
     if (sortOrder !== undefined) category.sortOrder = Number(sortOrder || 0);
-    if (promoBanner !== undefined) category.promoBanner = promoBanner;
     if (isActive !== undefined) category.isActive = toBool(isActive, true);
+
+    if (nextType === "main") {
+      let nextImageUrl = category.promoBanner?.imageUrl || "";
+
+      if (toBool(removePromoImage, false)) {
+        nextImageUrl = "";
+      }
+
+      const uploadedFile = getUploadedPromoFile(req);
+      if (uploadedFile) {
+        const uploaded = await uploadPromoImageToCloudinary(uploadedFile);
+        nextImageUrl = uploaded.secure_url;
+      } else if (promoBanner?.imageUrl !== undefined) {
+        nextImageUrl = String(promoBanner.imageUrl).trim();
+      }
+
+      const nextTitle =
+        promoTitle !== undefined
+          ? String(promoTitle).trim()
+          : promoBanner?.title !== undefined
+          ? String(promoBanner.title).trim()
+          : category.promoBanner?.title || "";
+
+      const nextLink =
+        promoLink !== undefined
+          ? String(promoLink).trim()
+          : promoBanner?.link !== undefined
+          ? String(promoBanner.link).trim()
+          : category.promoBanner?.link || "";
+
+      category.promoBanner = {
+        imageUrl: nextImageUrl,
+        title: nextTitle,
+        link: nextLink,
+      };
+    } else {
+      category.promoBanner = { imageUrl: "", title: "", link: "" };
+    }
 
     await category.save();
 
-    const populated = await Category.findById(category._id).populate(
-      "parentCategory",
-      "name slug"
-    );
+    const populated = await Category.findById(category._id)
+      .populate("parentCategory", "name slug categoryType")
+      .populate("headingCategory", "name slug categoryType");
 
     return res.status(200).json({
       success: true,
@@ -300,12 +551,13 @@ const deleteCategory = async (req, res) => {
       });
     }
 
-    // Agar is main category ke andar subcategories hain, toh pehle unhe delete/move karne bolo
-    const childCount = await Category.countDocuments({ parentCategory: id });
+    const childCount = await Category.countDocuments({
+      $or: [{ parentCategory: id }, { headingCategory: id }],
+    });
     if (childCount > 0) {
       return res.status(400).json({
         success: false,
-        message: `Cannot delete "${category.name}" because it has ${childCount} subcategories under it.`,
+        message: `Cannot delete "${category.name}" because it has ${childCount} items under it.`,
       });
     }
 
