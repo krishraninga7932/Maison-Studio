@@ -1,0 +1,1808 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import axios from "axios";
+import {
+  SlidersHorizontal,
+  X,
+  Search,
+  RotateCcw,
+  Check,
+  Columns2,
+  Columns3,
+  Columns4,
+  Rows2,
+  Grid2X2,
+  Heart,
+  ShoppingBag,
+  ChevronDown,
+  Ruler,
+  Leaf,
+  Truck,
+  RefreshCw,
+  ShieldCheck,
+  HelpCircle,
+} from "lucide-react";
+
+const PAGE_SIZE = 50;
+const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "XXL"];
+
+const SORT_OPTIONS = [
+  { value: "", label: "Featured & New" },
+  { value: "newest", label: "Newest Arrivals" },
+  { value: "price_asc", label: "Price: Low to High" },
+  { value: "price_desc", label: "Price: High to Low" },
+  { value: "title_asc", label: "Name: A to Z" },
+  { value: "title_desc", label: "Name: Z to A" },
+];
+
+const SHOP_FAQS = [
+  {
+    id: "sizing",
+    icon: Ruler,
+    tag: "Fit & Proportions",
+    question: "How do Maison Studio silhouettes fit compared to standard sizing?",
+    answer:
+      "Every garment is drafted on our in-house atelier blocks with clean shoulder alignment and comfortable movement ease. Choose your regular size for our intended tailored drape, or size up once if you prefer a more relaxed layered silhouette.",
+  },
+  {
+    id: "fabrics",
+    icon: Leaf,
+    tag: "Material Provenance",
+    question: "Will natural linen and cotton garments shrink after washing?",
+    answer:
+      "No. Every bolt of Belgian flax and long-staple cotton is enzyme-washed and pre-shrunk before pattern cutting, ensuring the length, collar roll, and seam tension stay true wash after wash.",
+  },
+  {
+    id: "dispatch",
+    icon: Truck,
+    tag: "Studio Dispatch",
+    question: "How quickly are orders dispatched and delivered across India?",
+    answer:
+      "All ready-to-wear editions pass a 14-point hand inspection and leave our studio within 48 hours. Metro deliveries typically arrive within 2–4 business days with live tracking updates.",
+  },
+  {
+    id: "exchanges",
+    icon: RefreshCw,
+    tag: "Size Assurance",
+    question: "Can I exchange a piece if I need a different size or pigment?",
+    answer:
+      "Yes—unworn garments with original studio tags intact can be exchanged within 7 days of delivery. Doorstep reverse pickup is arranged directly for a seamless size or color swap.",
+  },
+  {
+    id: "batches",
+    icon: ShieldCheck,
+    tag: "Limited Editions",
+    question: "Why are certain sizes or colors produced in limited quantities?",
+    answer:
+      "We tailor each style in numbered small-batch runs of 40 to 60 pieces to eliminate mass-market excess and preserve dye-lot consistency. Once a seasonal weave sells through, it is archived.",
+  },
+];
+
+const getRefId = (val) => {
+  if (!val) return "";
+  return typeof val === "object" ? String(val._id) : String(val);
+};
+
+const parseCsvParam = (raw) =>
+  raw
+    ? raw
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+
+const getVariantPriceInfo = (variant, fallbackProduct) => {
+  const regular = Number(variant?.price ?? fallbackProduct?.price ?? 0);
+  const discount =
+    variant?.discountPrice !== undefined && variant?.discountPrice !== null
+      ? Number(variant.discountPrice)
+      : fallbackProduct?.discountPrice
+      ? Number(fallbackProduct.discountPrice)
+      : 0;
+
+  const hasDiscount = discount > 0 && discount < regular;
+  const finalPrice = hasDiscount ? discount : regular;
+  const discountPercent = hasDiscount
+    ? Math.round(((regular - discount) / regular) * 100)
+    : 0;
+
+  return { regular, finalPrice, hasDiscount, discountPercent };
+};
+
+const getProductMinPrice = (item) => {
+  if (Array.isArray(item?.variants) && item.variants.length > 0) {
+    const prices = item.variants
+      .map((v) => getVariantPriceInfo(v, item).finalPrice)
+      .filter((p) => p > 0);
+    if (prices.length > 0) return Math.min(...prices);
+  }
+  return getVariantPriceInfo(null, item).finalPrice;
+};
+
+// Editorial Product Card — Hover Size Overlay + Squarish ADD Button + Emerald Green Added State
+const EditorialProductCard = ({ product, onAddToCart }) => {
+  const variants = Array.isArray(product.variants) ? product.variants : [];
+
+  const colorGroups = useMemo(() => {
+    const map = new Map();
+    variants.forEach((v) => {
+      const name = (v.color || "").trim();
+      if (!name) return;
+      const key = name.toLowerCase();
+      if (!map.has(key)) {
+        const varImgs = Array.isArray(v.images)
+          ? v.images.map((i) => i?.url).filter(Boolean)
+          : v.image?.url
+          ? [v.image.url]
+          : [];
+        map.set(key, {
+          name,
+          code: v.colorCode || "#1F201F",
+          images: varImgs,
+        });
+      }
+    });
+    return Array.from(map.values());
+  }, [variants]);
+
+  const [selectedColorIdx, setSelectedColorIdx] = useState(0);
+  const [selectedSize, setSelectedSize] = useState("");
+  const [isWishlisted, setIsWishlisted] = useState(false);
+  const [addedFeedback, setAddedFeedback] = useState(false);
+
+  const activeColorGroup = colorGroups[selectedColorIdx] || null;
+
+  const availableSizeVariants = useMemo(() => {
+    const matching = activeColorGroup
+      ? variants.filter(
+          (v) =>
+            (v.color || "").trim().toLowerCase() ===
+            activeColorGroup.name.toLowerCase()
+        )
+      : variants;
+
+    const seen = new Set();
+    const list = [];
+
+    matching.forEach((v) => {
+      const rawSize = (v.size || "").trim();
+      if (!rawSize) return;
+      const key = rawSize.toUpperCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        list.push({
+          sizeLabel: rawSize,
+          variant: v,
+          inStock: v.stock === undefined || Number(v.stock) > 0,
+        });
+      }
+    });
+
+    return list.sort((a, b) => {
+      const idxA = SIZE_ORDER.indexOf(a.sizeLabel.toUpperCase());
+      const idxB = SIZE_ORDER.indexOf(b.sizeLabel.toUpperCase());
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return a.sizeLabel.localeCompare(b.sizeLabel);
+    });
+  }, [variants, activeColorGroup]);
+
+  useEffect(() => {
+    if (availableSizeVariants.length === 0) {
+      setSelectedSize("");
+      return;
+    }
+    const stillValid = availableSizeVariants.some(
+      (s) => s.sizeLabel.toLowerCase() === selectedSize.toLowerCase()
+    );
+    if (!stillValid) {
+      const firstInStock =
+        availableSizeVariants.find((s) => s.inStock) ||
+        availableSizeVariants[0];
+      setSelectedSize(firstInStock.sizeLabel);
+    }
+  }, [availableSizeVariants]);
+
+  const activeVariant = useMemo(() => {
+    if (variants.length === 0) return null;
+
+    if (activeColorGroup && selectedSize) {
+      const exact = variants.find(
+        (v) =>
+          (v.color || "").trim().toLowerCase() ===
+            activeColorGroup.name.toLowerCase() &&
+          (v.size || "").trim().toLowerCase() === selectedSize.toLowerCase()
+      );
+      if (exact) return exact;
+    }
+
+    if (selectedSize) {
+      const bySize = variants.find(
+        (v) =>
+          (v.size || "").trim().toLowerCase() === selectedSize.toLowerCase()
+      );
+      if (bySize) return bySize;
+    }
+
+    if (activeColorGroup) {
+      const byColor = variants.find(
+        (v) =>
+          (v.color || "").trim().toLowerCase() ===
+          activeColorGroup.name.toLowerCase()
+      );
+      if (byColor) return byColor;
+    }
+
+    return variants[0];
+  }, [variants, activeColorGroup, selectedSize]);
+
+  const fallbackImages = useMemo(
+    () => (product.images || []).map((i) => i?.url).filter(Boolean),
+    [product.images]
+  );
+
+  const displayImages =
+    activeColorGroup?.images?.length > 0
+      ? activeColorGroup.images
+      : fallbackImages;
+
+  const primaryImg = displayImages[0] || "";
+  const hoverImg = displayImages[1] || "";
+
+  const { regular, finalPrice, hasDiscount, discountPercent } =
+    getVariantPriceInfo(activeVariant, product);
+
+  const isOutOfStock =
+    activeVariant &&
+    activeVariant.stock !== undefined &&
+    Number(activeVariant.stock) <= 0;
+
+  const handleAddToCartClick = async () => {
+    if (isOutOfStock) return;
+
+    if (typeof onAddToCart === "function") {
+      onAddToCart(product, activeVariant, 1);
+    } else {
+      try {
+        await axios.post(
+          "http://localhost:5000/api/cart/add",
+          {
+            productId: product._id,
+            variantId: activeVariant?._id,
+            color: activeVariant?.color || "",
+            size: activeVariant?.size || selectedSize || "",
+            quantity: 1,
+          },
+          { withCredentials: true }
+        );
+      } catch {
+        try {
+          const existing = JSON.parse(
+            localStorage.getItem("maison_cart") || "[]"
+          );
+          const key = `${product._id}-${
+            activeVariant?._id || selectedSize || "default"
+          }`;
+          const foundIdx = existing.findIndex((i) => i.key === key);
+          if (foundIdx > -1) {
+            existing[foundIdx].quantity += 1;
+          } else {
+            existing.push({
+              key,
+              productId: product._id,
+              variantId: activeVariant?._id || null,
+              name: product.name,
+              image: primaryImg,
+              color: activeVariant?.color || "",
+              size: activeVariant?.size || selectedSize || "",
+              price: finalPrice,
+              quantity: 1,
+            });
+          }
+          localStorage.setItem("maison_cart", JSON.stringify(existing));
+        } catch (storageErr) {
+          console.error("Local cart fallback error:", storageErr);
+        }
+      }
+      window.dispatchEvent(new Event("cartUpdated"));
+    }
+
+    setAddedFeedback(true);
+    setTimeout(() => setAddedFeedback(false), 1500);
+  };
+
+  return (
+    <article className="group flex min-w-0 flex-col justify-between">
+      <div>
+        {/* Portrait Image Frame with Hover Size Overlay */}
+        <div className="relative aspect-[3/4] w-full overflow-hidden rounded-xl bg-[#F3EDE4] sm:rounded-2xl">
+          <Link to={`/product/${product._id}`} className="block h-full w-full">
+            {primaryImg ? (
+              <>
+                <img
+                  src={primaryImg}
+                  alt={product.name}
+                  loading="lazy"
+                  className={`h-full w-full object-cover object-top transition-all duration-500 ${
+                    hoverImg
+                      ? "group-hover:opacity-0"
+                      : "group-hover:scale-105"
+                  }`}
+                />
+                {hoverImg && (
+                  <img
+                    src={hoverImg}
+                    alt={`${product.name} alternate view`}
+                    loading="lazy"
+                    className="absolute inset-0 h-full w-full object-cover object-top opacity-0 transition-all duration-500 group-hover:scale-105 group-hover:opacity-100"
+                  />
+                )}
+              </>
+            ) : (
+              <div className="flex h-full w-full items-center justify-center text-[11px] font-medium tracking-widest text-[#626560] uppercase">
+                Maison
+              </div>
+            )}
+          </Link>
+
+          {/* Top-Left Badge */}
+          {(hasDiscount || product.isNewArrival) && (
+            <span
+              className={`pointer-events-none absolute top-2 left-2 rounded-md px-2 py-0.5 text-[9px] font-bold tracking-[0.14em] uppercase sm:top-3 sm:left-3 sm:text-[10px] ${
+                hasDiscount
+                  ? "bg-[#72271D] text-[#FAF6F0]"
+                  : "bg-[#1F201F] text-[#FAF6F0]"
+              }`}
+            >
+              {hasDiscount ? `-${discountPercent}%` : "New"}
+            </span>
+          )}
+
+          {/* Top-Right Wishlist Button */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              setIsWishlisted((prev) => !prev);
+            }}
+            aria-label="Save to wishlist"
+            className={`absolute top-2 right-2 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full transition sm:top-3 sm:right-3 sm:h-8 sm:w-8 ${
+              isWishlisted
+                ? "bg-[#72271D] text-[#FAF6F0]"
+                : "bg-[#FAF6F0]/85 text-[#1F201F] hover:bg-[#72271D] hover:text-[#FAF6F0]"
+            }`}
+          >
+            <Heart
+              className={`h-3.5 w-3.5 ${isWishlisted ? "fill-current" : ""}`}
+            />
+          </button>
+
+          {/* Hover Floating Variant Overlay on Card Image */}
+          {availableSizeVariants.length > 0 && (
+            <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 translate-y-2 opacity-0 transition-all duration-300 ease-out group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 sm:inset-x-3 sm:bottom-3">
+              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#B4AB99]/50 bg-[#FAF6F0]/95 px-2.5 py-2 shadow-[0_10px_28px_rgba(31,32,31,0.14)] backdrop-blur-md sm:px-3.5 sm:py-2.5">
+                <span className="min-w-0 flex-1 truncate text-[9px] font-bold tracking-[0.14em] text-[#626560] uppercase sm:text-[10px]">
+                  {activeColorGroup?.name || product.category?.name || "Sizes"}
+                </span>
+
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+                  {availableSizeVariants.map((szObj) => {
+                    const isSelected =
+                      selectedSize.toLowerCase() ===
+                      szObj.sizeLabel.toLowerCase();
+                    return (
+                      <button
+                        key={szObj.sizeLabel}
+                        type="button"
+                        disabled={!szObj.inStock}
+                        onClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSelectedSize(szObj.sizeLabel);
+                        }}
+                        className={`min-w-[24px] cursor-pointer rounded-lg px-1.5 py-1 text-center text-[10px] font-bold transition sm:min-w-[28px] sm:px-2 sm:text-[11px] ${
+                          !szObj.inStock
+                            ? "cursor-not-allowed bg-[#F3EDE4]/50 text-[#626560]/40 line-through"
+                            : isSelected
+                            ? "bg-[#1F201F] text-[#FAF6F0]"
+                            : "bg-[#F3EDE4] text-[#1F201F] hover:bg-[#72271D] hover:text-[#FAF6F0]"
+                        }`}
+                      >
+                        {szObj.sizeLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Clean Below-Image Info */}
+        <div className="mt-2.5 flex min-w-0 flex-col gap-1 px-0.5 sm:mt-3">
+          {/* Category + Color Dots Row */}
+          <div className="flex items-center justify-between gap-2">
+            <p className="truncate text-[9px] font-semibold tracking-[0.16em] text-[#626560] uppercase sm:text-[10px]">
+              {product.category?.name || "Atelier"}
+            </p>
+
+            {colorGroups.length > 0 && (
+              <div className="flex shrink-0 items-center gap-1">
+                {colorGroups.slice(0, 4).map((clr, idx) => (
+                  <button
+                    key={clr.name}
+                    type="button"
+                    onClick={() => setSelectedColorIdx(idx)}
+                    title={clr.name}
+                    aria-label={clr.name}
+                    style={{ backgroundColor: clr.code }}
+                    className={`h-2.5 w-2.5 cursor-pointer rounded-full border transition sm:h-3 sm:w-3 ${
+                      selectedColorIdx === idx
+                        ? "scale-110 border-[#72271D] ring-1 ring-[#72271D]"
+                        : "border-[#1F201F]/30 hover:scale-105"
+                    }`}
+                  />
+                ))}
+                {colorGroups.length > 4 && (
+                  <span className="text-[9px] font-semibold text-[#626560]">
+                    +{colorGroups.length - 4}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Product Title */}
+          <Link
+            to={`/product/${product._id}`}
+            className="truncate font-serif text-[13px] leading-snug font-semibold text-[#1F201F] transition hover:text-[#72271D] sm:text-base"
+          >
+            {product.name}
+          </Link>
+
+          {/* Price + Squarish ADD Button (Emerald Green on Added) */}
+          <div className="mt-1 flex items-center justify-between gap-2">
+            <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
+              <span className="text-xs font-bold text-[#1F201F] sm:text-sm">
+                ₹{finalPrice.toLocaleString("en-IN")}
+              </span>
+              {hasDiscount && (
+                <span className="text-[10px] text-[#626560] line-through sm:text-xs">
+                  ₹{regular.toLocaleString("en-IN")}
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={isOutOfStock}
+              onClick={handleAddToCartClick}
+              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-[10px] font-bold tracking-[0.12em] uppercase transition-colors duration-200 sm:px-3.5 sm:py-2 sm:text-[11px] ${
+                isOutOfStock
+                  ? "cursor-not-allowed bg-[#F3EDE4] text-[#626560]"
+                  : addedFeedback
+                  ? "bg-emerald-700 text-[#FAF6F0]"
+                  : "bg-[#1F201F] text-[#FAF6F0] hover:bg-[#72271D]"
+              }`}
+            >
+              {isOutOfStock ? (
+                <span>Sold</span>
+              ) : addedFeedback ? (
+                <>
+                  <Check className="h-3.5 w-3.5" />
+                  <span>Added</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingBag className="h-3.5 w-3.5" />
+                  <span>Add</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+};
+
+const Shop = ({ onAddToCart }) => {
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  // URL search params as single source of truth
+  const activeCategory = searchParams.get("category") || "";
+  const activeSubCategory = searchParams.get("subCategory") || "";
+  const isNewArrival = searchParams.get("newArrival") === "true";
+  const isBestSeller = searchParams.get("bestSeller") === "true";
+  const isFeatured = searchParams.get("featured") === "true";
+  const isOnSale = searchParams.get("onSale") === "true";
+  const activeSearch = searchParams.get("search") || "";
+  const activeColorParam = searchParams.get("color") || "";
+  const activeSizeParam = searchParams.get("size") || "";
+  const activeMinPrice = searchParams.get("minPrice") || "";
+  const activeMaxPrice = searchParams.get("maxPrice") || "";
+  const activeSort = searchParams.get("sort") || "";
+
+  const activeColors = useMemo(
+    () => parseCsvParam(activeColorParam),
+    [activeColorParam]
+  );
+  const activeSizes = useMemo(
+    () => parseCsvParam(activeSizeParam),
+    [activeSizeParam]
+  );
+
+  const [categories, setCategories] = useState([]);
+  const [products, setProducts] = useState([]);
+  const [allCatalogProducts, setAllCatalogProducts] = useState([]);
+  const [initialLoading, setInitialLoading] = useState(true);
+
+  // Mobile grid (1 or 2, default 2) & Desktop grid (2, 3, or 4, default 4)
+  const [mobileCols, setMobileCols] = useState(2);
+  const [desktopCols, setDesktopCols] = useState(4);
+
+  // Manual 50-item batch count (50 -> 100 -> 150... only on user click)
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  // Single-open FAQ Accordion state (index 0 open by default; opening one closes others)
+  const [openFaqIdx, setOpenFaqIdx] = useState(0);
+
+  // Unified Slide-Over Filter Sidebar State (Both Desktop & Mobile)
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+
+  // Draft states for instant debounced typing without losing focus
+  const [searchInput, setSearchInput] = useState(activeSearch);
+  const [minPriceDraft, setMinPriceDraft] = useState(activeMinPrice);
+  const [maxPriceDraft, setMaxPriceDraft] = useState(activeMaxPrice);
+
+  const searchFocusedRef = useRef(false);
+  const priceFocusedRef = useRef(false);
+
+  useEffect(() => {
+    if (!searchFocusedRef.current) {
+      setSearchInput(activeSearch);
+    }
+  }, [activeSearch]);
+
+  useEffect(() => {
+    if (!priceFocusedRef.current) {
+      setMinPriceDraft(activeMinPrice);
+      setMaxPriceDraft(activeMaxPrice);
+    }
+  }, [activeMinPrice, activeMaxPrice]);
+
+  // Lock background scroll while filter sidebar is open
+  useEffect(() => {
+    document.body.style.overflow = filterDrawerOpen ? "hidden" : "";
+    return () => {
+      document.body.style.overflow = "";
+    };
+  }, [filterDrawerOpen]);
+
+  // Reset visible count back to 50 whenever filters or sort change
+  useEffect(() => {
+    setVisibleCount(PAGE_SIZE);
+  }, [
+    activeCategory,
+    activeSubCategory,
+    isNewArrival,
+    isBestSeller,
+    isFeatured,
+    isOnSale,
+    activeSearch,
+    activeColorParam,
+    activeSizeParam,
+    activeMinPrice,
+    activeMaxPrice,
+    activeSort,
+  ]);
+
+  const updateFilters = (updates) => {
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        Object.entries(updates).forEach(([key, val]) => {
+          if (val === undefined || val === null || val === "" || val === false) {
+            next.delete(key);
+          } else {
+            next.set(key, String(val));
+          }
+        });
+        return next;
+      },
+      { replace: true }
+    );
+  };
+
+  // Multi-select toggle helpers for Size & Color
+  const toggleSizeSelection = (sizeVal) => {
+    const exists = activeSizes.some(
+      (s) => s.toLowerCase() === sizeVal.toLowerCase()
+    );
+    const updated = exists
+      ? activeSizes.filter((s) => s.toLowerCase() !== sizeVal.toLowerCase())
+      : [...activeSizes, sizeVal];
+    updateFilters({ size: updated.join(",") });
+  };
+
+  const toggleColorSelection = (colorVal) => {
+    const exists = activeColors.some(
+      (c) => c.toLowerCase() === colorVal.toLowerCase()
+    );
+    const updated = exists
+      ? activeColors.filter((c) => c.toLowerCase() !== colorVal.toLowerCase())
+      : [...activeColors, colorVal];
+    updateFilters({ color: updated.join(",") });
+  };
+
+  // Silent debounced search update
+  useEffect(() => {
+    const trimmed = searchInput.trim();
+    if (trimmed === activeSearch) return;
+
+    const timer = setTimeout(() => {
+      updateFilters({ search: trimmed });
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  // Silent debounced min/max price update
+  useEffect(() => {
+    const cleanMin = String(minPriceDraft ?? "").trim();
+    const cleanMax = String(maxPriceDraft ?? "").trim();
+    if (cleanMin === activeMinPrice && cleanMax === activeMaxPrice) return;
+
+    const timer = setTimeout(() => {
+      updateFilters({ minPrice: cleanMin, maxPrice: cleanMax });
+    }, 300);
+
+    return () => clearTimeout(timer);
+  }, [minPriceDraft, maxPriceDraft]);
+
+  const clearAllFilters = () => {
+    searchFocusedRef.current = false;
+    priceFocusedRef.current = false;
+    setSearchInput("");
+    setMinPriceDraft("");
+    setMaxPriceDraft("");
+    setSearchParams({}, { replace: true });
+  };
+
+  // Fetch categories & full catalog metadata once
+  useEffect(() => {
+    let ignore = false;
+
+    const loadMetadata = async () => {
+      try {
+        const [catRes, allProdRes] = await Promise.all([
+          axios.get("http://localhost:5000/api/categories"),
+          axios.get("http://localhost:5000/api/products", {
+            params: { activeOnly: true },
+          }),
+        ]);
+
+        if (!ignore) {
+          const activeCats = (catRes.data.categories || [])
+            .filter((c) => c.isActive !== false)
+            .sort((a, b) => {
+              const diff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+              if (diff !== 0) return diff;
+              return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+            });
+
+          setCategories(activeCats);
+          setAllCatalogProducts(allProdRes.data.products || []);
+        }
+      } catch (err) {
+        console.error("Shop metadata error:", err);
+      }
+    };
+
+    loadMetadata();
+    return () => {
+      ignore = true;
+    };
+  }, []);
+
+  // Category tree: Main -> Headings -> Subcategories
+  const categoryTree = useMemo(() => {
+    const mains = categories.filter((c) => !getRefId(c.parentCategory));
+    return mains.map((main) => {
+      const mainId = String(main._id);
+      const children = categories.filter(
+        (c) => getRefId(c.parentCategory) === mainId
+      );
+
+      const headings = children
+        .filter((c) => c.categoryType === "heading")
+        .map((h) => ({
+          ...h,
+          items: children.filter(
+            (sub) =>
+              sub.categoryType !== "heading" &&
+              getRefId(sub.headingCategory) === String(h._id)
+          ),
+        }));
+
+      const directLinks = children.filter(
+        (c) => c.categoryType !== "heading" && !getRefId(c.headingCategory)
+      );
+
+      return { ...main, headings, directLinks };
+    });
+  }, [categories]);
+
+  const matchedMainCat = useMemo(() => {
+    if (!activeCategory) return null;
+    return (
+      categoryTree.find(
+        (c) =>
+          c.slug === activeCategory || String(c._id) === String(activeCategory)
+      ) || null
+    );
+  }, [categoryTree, activeCategory]);
+
+  const matchedSubCat = useMemo(() => {
+    if (!activeSubCategory) return null;
+    return (
+      categories.find(
+        (c) =>
+          c.slug === activeSubCategory ||
+          String(c._id) === String(activeSubCategory)
+      ) || null
+    );
+  }, [categories, activeSubCategory]);
+
+  // Dynamic colors, sizes, and catalog min/max bounds strictly from backend products
+  const { availableColors, availableSizes, priceBounds } = useMemo(() => {
+    const colorMap = new Map();
+    const sizeSet = new Set();
+    let minVal = Infinity;
+    let maxVal = 0;
+
+    allCatalogProducts.forEach((prod) => {
+      const price = getProductMinPrice(prod);
+      if (price > 0) {
+        if (price < minVal) minVal = price;
+        if (price > maxVal) maxVal = price;
+      }
+
+      (prod.variants || []).forEach((v) => {
+        const cleanColor = (v.color || "").trim();
+        if (cleanColor) {
+          const key = cleanColor.toLowerCase();
+          if (!colorMap.has(key)) {
+            colorMap.set(key, {
+              name: cleanColor,
+              code: v.colorCode || "#1F201F",
+            });
+          }
+        }
+        const cleanSize = (v.size || "").trim().toUpperCase();
+        if (cleanSize) sizeSet.add(cleanSize);
+      });
+    });
+
+    const sortedSizes = Array.from(sizeSet).sort((a, b) => {
+      const idxA = SIZE_ORDER.indexOf(a);
+      const idxB = SIZE_ORDER.indexOf(b);
+      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+      if (idxA !== -1) return -1;
+      if (idxB !== -1) return 1;
+      return a.localeCompare(b);
+    });
+
+    return {
+      availableColors: Array.from(colorMap.values()),
+      availableSizes: sortedSizes,
+      priceBounds: {
+        min: Number.isFinite(minVal) ? minVal : 0,
+        max: maxVal,
+      },
+    };
+  }, [allCatalogProducts]);
+
+  const getColorCodeByName = (name) => {
+    const found = availableColors.find(
+      (c) => c.name.toLowerCase() === name.toLowerCase()
+    );
+    return found?.code || "#1F201F";
+  };
+
+  // Fetch & multi-filter garments silently
+  useEffect(() => {
+    let cancelled = false;
+
+    const fetchFilteredProducts = async () => {
+      try {
+        const params = { activeOnly: true };
+        if (activeCategory) params.category = activeCategory;
+        if (activeSubCategory) params.subCategory = activeSubCategory;
+        if (isNewArrival) params.newArrival = "true";
+        if (isBestSeller) params.bestSeller = "true";
+        if (isFeatured) params.featured = "true";
+        if (isOnSale) params.onSale = "true";
+        if (activeSearch) params.search = activeSearch;
+        if (activeMinPrice) params.minPrice = activeMinPrice;
+        if (activeMaxPrice) params.maxPrice = activeMaxPrice;
+
+        const res = await axios.get("http://localhost:5000/api/products", {
+          params,
+        });
+
+        let list = [...(res.data.products || [])];
+
+        if (activeColors.length > 0) {
+          const wantedColors = activeColors.map((c) => c.toLowerCase());
+          list = list.filter((prod) =>
+            (prod.variants || []).some((v) =>
+              wantedColors.includes((v.color || "").trim().toLowerCase())
+            )
+          );
+        }
+
+        if (activeSizes.length > 0) {
+          const wantedSizes = activeSizes.map((s) => s.toLowerCase());
+          list = list.filter((prod) =>
+            (prod.variants || []).some((v) =>
+              wantedSizes.includes((v.size || "").trim().toLowerCase())
+            )
+          );
+        }
+
+        // Deterministic sorting (Oldest First removed)
+        if (activeSort === "newest") {
+          list.sort(
+            (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+          );
+        } else if (activeSort === "price_asc") {
+          list.sort((a, b) => getProductMinPrice(a) - getProductMinPrice(b));
+        } else if (activeSort === "price_desc") {
+          list.sort((a, b) => getProductMinPrice(b) - getProductMinPrice(a));
+        } else if (activeSort === "title_asc") {
+          list.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+        } else if (activeSort === "title_desc") {
+          list.sort((a, b) => (b.name || "").localeCompare(a.name || ""));
+        }
+
+        if (!cancelled) {
+          setProducts(list);
+          setInitialLoading(false);
+        }
+      } catch (err) {
+        console.error("Shop products fetch error:", err);
+        if (!cancelled) {
+          setInitialLoading(false);
+        }
+      }
+    };
+
+    fetchFilteredProducts();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    activeCategory,
+    activeSubCategory,
+    isNewArrival,
+    isBestSeller,
+    isFeatured,
+    isOnSale,
+    activeSearch,
+    activeColorParam,
+    activeSizeParam,
+    activeMinPrice,
+    activeMaxPrice,
+    activeSort,
+  ]);
+
+  // Manual 50-item batch slicing (shows Load More ONLY when > 50 items remain)
+  const totalItems = products.length;
+  const displayedProducts = useMemo(
+    () => products.slice(0, visibleCount),
+    [products, visibleCount]
+  );
+  const remainingItemsCount = Math.max(0, totalItems - displayedProducts.length);
+
+  // Mobile (1 or 2, default 2) + Desktop (2, 3, or 4, default 4)
+  const gridClass = useMemo(() => {
+    const mobilePart = mobileCols === 1 ? "grid-cols-1" : "grid-cols-2";
+    const desktopPart =
+      desktopCols === 2
+        ? "lg:grid-cols-2"
+        : desktopCols === 3
+        ? "lg:grid-cols-3"
+        : "lg:grid-cols-4";
+    return `${mobilePart} sm:grid-cols-2 ${desktopPart}`;
+  }, [mobileCols, desktopCols]);
+
+  // Single banner text synced with admin category/subcategory input
+  const bannerTitle = useMemo(() => {
+    if (matchedMainCat && matchedSubCat) {
+      return `${matchedMainCat.name} · ${matchedSubCat.name}`;
+    }
+    if (matchedMainCat) return matchedMainCat.name;
+    if (matchedSubCat) return matchedSubCat.name;
+    if (isNewArrival) return "New Arrivals";
+    if (isBestSeller) return "Best Sellers";
+    if (isFeatured) return "Featured Edits";
+    if (isOnSale) return "Studio Archive Sale";
+    if (activeSearch) return `Search: “${activeSearch}”`;
+    return "Maison Studio Edit";
+  }, [
+    matchedMainCat,
+    matchedSubCat,
+    isNewArrival,
+    isBestSeller,
+    isFeatured,
+    isOnSale,
+    activeSearch,
+  ]);
+
+  const bannerSubtitle = useMemo(() => {
+    if (matchedSubCat?.description) return matchedSubCat.description;
+    if (matchedMainCat?.description) return matchedMainCat.description;
+    return "Small-batch natural weaves drafted in-house with quiet architectural structure.";
+  }, [matchedSubCat, matchedMainCat]);
+
+  const activeChips = useMemo(() => {
+    const list = [];
+    if (matchedMainCat) {
+      list.push({
+        key: "cat",
+        label: matchedMainCat.name,
+        onRemove: () => updateFilters({ category: "", subCategory: "" }),
+      });
+    }
+    if (matchedSubCat) {
+      list.push({
+        key: "sub",
+        label: matchedSubCat.name,
+        onRemove: () => updateFilters({ subCategory: "" }),
+      });
+    }
+    if (isNewArrival) {
+      list.push({
+        key: "new",
+        label: "New Arrivals",
+        onRemove: () => updateFilters({ newArrival: false }),
+      });
+    }
+    if (isBestSeller) {
+      list.push({
+        key: "best",
+        label: "Best Sellers",
+        onRemove: () => updateFilters({ bestSeller: false }),
+      });
+    }
+    if (isFeatured) {
+      list.push({
+        key: "feat",
+        label: "Featured",
+        onRemove: () => updateFilters({ featured: false }),
+      });
+    }
+    if (isOnSale) {
+      list.push({
+        key: "sale",
+        label: "On Sale",
+        onRemove: () => updateFilters({ onSale: false }),
+      });
+    }
+    activeColors.forEach((clrName) => {
+      list.push({
+        key: `color-${clrName}`,
+        colorCode: getColorCodeByName(clrName),
+        colorName: clrName,
+        onRemove: () => toggleColorSelection(clrName),
+      });
+    });
+    activeSizes.forEach((sz) => {
+      list.push({
+        key: `size-${sz}`,
+        label: `Size: ${sz}`,
+        onRemove: () => toggleSizeSelection(sz),
+      });
+    });
+    if (activeMinPrice || activeMaxPrice) {
+      const lbl =
+        activeMinPrice && activeMaxPrice
+          ? `₹${Number(activeMinPrice).toLocaleString("en-IN")} – ₹${Number(
+              activeMaxPrice
+            ).toLocaleString("en-IN")}`
+          : activeMinPrice
+          ? `From ₹${Number(activeMinPrice).toLocaleString("en-IN")}`
+          : `Up to ₹${Number(activeMaxPrice).toLocaleString("en-IN")}`;
+      list.push({
+        key: "price",
+        label: lbl,
+        onRemove: () => {
+          priceFocusedRef.current = false;
+          setMinPriceDraft("");
+          setMaxPriceDraft("");
+          updateFilters({ minPrice: "", maxPrice: "" });
+        },
+      });
+    }
+    if (activeSearch) {
+      list.push({
+        key: "q",
+        label: `“${activeSearch}”`,
+        onRemove: () => {
+          searchFocusedRef.current = false;
+          setSearchInput("");
+          updateFilters({ search: "" });
+        },
+      });
+    }
+    return list;
+  }, [
+    matchedMainCat,
+    matchedSubCat,
+    isNewArrival,
+    isBestSeller,
+    isFeatured,
+    isOnSale,
+    activeColors,
+    activeSizes,
+    activeMinPrice,
+    activeMaxPrice,
+    activeSearch,
+    availableColors,
+  ]);
+
+  const curatedOptions = [
+    { key: "newArrival", label: "New Arrivals", active: isNewArrival },
+    { key: "bestSeller", label: "Best Sellers", active: isBestSeller },
+    { key: "featured", label: "Featured", active: isFeatured },
+    { key: "onSale", label: "On Sale", active: isOnSale },
+  ];
+
+  const handleToggleFaq = (idx) => {
+    setOpenFaqIdx((prev) => (prev === idx ? -1 : idx));
+  };
+
+  return (
+    <div className="min-h-screen bg-[#FAF6F0] pt-16 text-[#1F201F] sm:pt-20">
+      {/* Editorial Collection Banner */}
+      <section className="border-b border-[#B4AB99]/35 bg-[#F3EDE4] py-8 sm:py-12">
+        <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <nav
+              aria-label="Breadcrumb"
+              className="flex items-center gap-2 text-[11px] font-medium text-[#626560]"
+            >
+              <Link to="/" className="transition hover:text-[#72271D]">
+                Home
+              </Link>
+              <span>/</span>
+              <span className="font-semibold text-[#1F201F]">Shop</span>
+              {matchedMainCat && (
+                <>
+                  <span>/</span>
+                  <span className="text-[#72271D]">{matchedMainCat.name}</span>
+                </>
+              )}
+              {matchedSubCat && (
+                <>
+                  <span>/</span>
+                  <span className="font-semibold text-[#1F201F]">
+                    {matchedSubCat.name}
+                  </span>
+                </>
+              )}
+            </nav>
+
+            <span className="text-[11px] font-semibold tracking-[0.18em] text-[#1F201F] uppercase">
+              {initialLoading
+                ? "Loading..."
+                : `${totalItems} ${totalItems === 1 ? "Piece" : "Pieces"}`}
+            </span>
+          </div>
+
+          <h1 className="mt-2.5 font-serif text-3xl font-bold text-[#1F201F] sm:text-5xl">
+            {bannerTitle}
+          </h1>
+          <p className="mt-2 max-w-2xl text-xs leading-relaxed text-[#626560] sm:text-sm">
+            {bannerSubtitle}
+          </p>
+        </div>
+      </section>
+
+      {/* Main Catalog Workspace */}
+      <section className="mx-auto max-w-[1320px] px-3 py-6 sm:px-6 sm:py-10 lg:px-8">
+        {/* Department Pills */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-2.5">
+          <button
+            type="button"
+            onClick={() => updateFilters({ category: "", subCategory: "" })}
+            className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
+              !activeCategory && !activeSubCategory
+                ? "bg-[#72271D] text-[#FAF6F0]"
+                : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+            }`}
+          >
+            All Collections
+          </button>
+
+          {categoryTree.map((dept) => {
+            const isSelected =
+              matchedMainCat && String(matchedMainCat._id) === String(dept._id);
+            return (
+              <button
+                key={dept._id}
+                type="button"
+                onClick={() =>
+                  updateFilters({
+                    category: isSelected ? "" : dept.slug,
+                    subCategory: "",
+                  })
+                }
+                className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
+                  isSelected
+                    ? "bg-[#72271D] text-[#FAF6F0]"
+                    : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+                }`}
+              >
+                {dept.name}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Subcategory Pills */}
+        {matchedMainCat &&
+          (matchedMainCat.headings.length > 0 ||
+            matchedMainCat.directLinks.length > 0) && (
+            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#B4AB99]/25 pt-3">
+              {matchedMainCat.headings.map((h) =>
+                h.items.map((sub) => {
+                  const active =
+                    matchedSubCat &&
+                    String(matchedSubCat._id) === String(sub._id);
+                  return (
+                    <button
+                      key={sub._id}
+                      type="button"
+                      onClick={() =>
+                        updateFilters({
+                          category: matchedMainCat.slug,
+                          subCategory: active ? "" : sub.slug,
+                        })
+                      }
+                      className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition ${
+                        active
+                          ? "bg-[#1F201F] text-[#FAF6F0]"
+                          : "bg-[#F3EDE4]/80 text-[#1F201F] hover:bg-[#F3EDE4] hover:text-[#72271D]"
+                      }`}
+                    >
+                      {sub.name}
+                    </button>
+                  );
+                })
+              )}
+
+              {matchedMainCat.directLinks.map((sub) => {
+                const active =
+                  matchedSubCat && String(matchedSubCat._id) === String(sub._id);
+                return (
+                  <button
+                    key={sub._id}
+                    type="button"
+                    onClick={() =>
+                      updateFilters({
+                        category: matchedMainCat.slug,
+                        subCategory: active ? "" : sub.slug,
+                      })
+                    }
+                    className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition ${
+                      active
+                        ? "bg-[#1F201F] text-[#FAF6F0]"
+                        : "bg-[#F3EDE4]/80 text-[#1F201F] hover:bg-[#F3EDE4] hover:text-[#72271D]"
+                    }`}
+                  >
+                    {sub.name}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
+        {/* Unified Control Bar */}
+        <div className="mt-5 flex flex-col justify-between gap-3 border-y border-[#B4AB99]/35 py-3.5 sm:flex-row sm:items-center">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFilterDrawerOpen(true)}
+              className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#1F201F] px-4 py-2 text-xs font-semibold text-[#FAF6F0] transition hover:bg-[#72271D]"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              <span>Filters</span>
+              {activeChips.length > 0 && (
+                <span className="rounded-full bg-[#72271D] px-1.5 py-0.5 text-[10px] font-bold text-[#FAF6F0]">
+                  {activeChips.length}
+                </span>
+              )}
+            </button>
+
+            {activeChips.map((chip) => (
+              <button
+                key={chip.key}
+                type="button"
+                onClick={chip.onRemove}
+                title={chip.colorName || chip.label}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-full border border-[#1F201F]/30 bg-transparent px-2.5 py-1 text-[11px] font-semibold text-[#1F201F] transition hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+              >
+                {chip.colorCode ? (
+                  <span
+                    className="h-3.5 w-3.5 rounded-full border border-[#1F201F]/30"
+                    style={{ backgroundColor: chip.colorCode }}
+                    aria-label={chip.colorName}
+                  />
+                ) : (
+                  <span>{chip.label}</span>
+                )}
+                <X className="h-3 w-3" />
+              </button>
+            ))}
+
+            {activeChips.length > 0 && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="inline-flex cursor-pointer items-center gap-1 px-1.5 py-1 text-[11px] font-semibold text-[#72271D] hover:underline"
+              >
+                <RotateCcw className="h-3 w-3" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
+
+          {/* Right Controls: Mobile (1/2) & Desktop (2/3/4) Grid + Sort */}
+          <div className="flex items-center justify-between gap-2.5 sm:justify-end">
+            <div className="flex items-center gap-1 rounded-xl border border-[#B4AB99]/70 bg-transparent p-1 sm:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileCols(1)}
+                aria-label="1 column"
+                className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition ${
+                  mobileCols === 1
+                    ? "bg-[#1F201F] text-[#FAF6F0]"
+                    : "text-[#626560] hover:text-[#1F201F]"
+                }`}
+              >
+                <Rows2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileCols(2)}
+                aria-label="2 columns"
+                className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition ${
+                  mobileCols === 2
+                    ? "bg-[#1F201F] text-[#FAF6F0]"
+                    : "text-[#626560] hover:text-[#1F201F]"
+                }`}
+              >
+                <Grid2X2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="hidden items-center gap-1 rounded-xl border border-[#B4AB99]/70 bg-transparent p-1 lg:flex">
+              {[
+                { cols: 2, icon: Columns2, title: "2 per row" },
+                { cols: 3, icon: Columns3, title: "3 per row" },
+                { cols: 4, icon: Columns4, title: "4 per row" },
+              ].map((opt) => {
+                const Icon = opt.icon;
+                const active = desktopCols === opt.cols;
+                return (
+                  <button
+                    key={opt.cols}
+                    type="button"
+                    onClick={() => setDesktopCols(opt.cols)}
+                    title={opt.title}
+                    className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg transition ${
+                      active
+                        ? "bg-[#1F201F] text-[#FAF6F0]"
+                        : "text-[#626560] hover:bg-[#F3EDE4]/70 hover:text-[#1F201F]"
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5" />
+                  </button>
+                );
+              })}
+            </div>
+
+            <select
+              aria-label="Sort garments"
+              value={activeSort}
+              onChange={(e) => updateFilters({ sort: e.target.value })}
+              className="cursor-pointer rounded-xl border border-[#B4AB99]/70 bg-transparent px-3 py-2 text-xs font-semibold text-[#1F201F] outline-none transition hover:border-[#1F201F] focus:border-[#1F201F]"
+            >
+              {SORT_OPTIONS.map((opt) => (
+                <option
+                  key={opt.value}
+                  value={opt.value}
+                  className="bg-[#FAF6F0] text-[#1F201F]"
+                >
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Full-Width Product Grid */}
+        <div className="mt-7">
+          {initialLoading ? (
+            <div
+              className={`grid gap-x-3 gap-y-6 sm:gap-x-6 sm:gap-y-9 ${gridClass}`}
+            >
+              {[1, 2, 3, 4, 5, 6, 7, 8].map((n) => (
+                <div key={n} className="space-y-2.5">
+                  <div className="aspect-[3/4] animate-pulse rounded-xl bg-[#F3EDE4] sm:rounded-2xl" />
+                  <div className="h-3 w-2/3 animate-pulse rounded bg-[#F3EDE4]" />
+                  <div className="h-3 w-1/3 animate-pulse rounded bg-[#F3EDE4]" />
+                </div>
+              ))}
+            </div>
+          ) : displayedProducts.length === 0 ? (
+            <div className="rounded-2xl border border-[#B4AB99]/45 bg-[#F3EDE4]/45 px-6 py-16 text-center">
+              <h2 className="font-serif text-3xl font-bold text-[#1F201F]">
+                No garments match these filters
+              </h2>
+              <p className="mx-auto mt-2 max-w-md text-xs text-[#626560]">
+                Try broadening your price range, color, or size selection.
+              </p>
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="mt-6 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#72271D] px-6 py-3 text-xs font-semibold text-[#FAF6F0] uppercase transition hover:bg-[#5A1E16]"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reset Filters</span>
+              </button>
+            </div>
+          ) : (
+            <>
+              <div
+                className={`grid gap-x-3 gap-y-7 sm:gap-x-6 sm:gap-y-10 ${gridClass}`}
+              >
+                {displayedProducts.map((product) => (
+                  <EditorialProductCard
+                    key={product._id}
+                    product={product}
+                    onAddToCart={onAddToCart}
+                  />
+                ))}
+              </div>
+
+              {/* Manual Load More (Appears ONLY when > 50 items exist, increments by +50 per click) */}
+              {totalItems > PAGE_SIZE && remainingItemsCount > 0 && (
+                <div className="mt-14 flex flex-col items-center justify-center gap-3 border-t border-[#B4AB99]/40 pt-8 text-center">
+                  <p className="text-xs text-[#626560]">
+                    Showing{" "}
+                    <strong className="text-[#1F201F]">
+                      {displayedProducts.length}
+                    </strong>{" "}
+                    of <strong className="text-[#1F201F]">{totalItems}</strong>{" "}
+                    pieces
+                  </p>
+
+                  <button
+                    type="button"
+                    onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                    className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#1F201F] px-7 py-3.5 text-xs font-semibold tracking-[0.16em] text-[#FAF6F0] uppercase transition-colors duration-200 hover:bg-[#72271D]"
+                  >
+                    <span>
+                      Load More ({Math.min(PAGE_SIZE, remainingItemsCount)} of{" "}
+                      {remainingItemsCount} left)
+                    </span>
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </section>
+
+      {/* =====================================================================
+          ATELIER FAQ SECTION (Single-Open Accordion + Custom Icons + Studio Palette)
+         ===================================================================== */}
+      <section className="mt-10 border-t border-[#B4AB99]/40 bg-[#F3EDE4] py-16 sm:py-24">
+        <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
+          <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:gap-12">
+            {/* Left Intro Column */}
+            <div className="lg:sticky lg:top-28 lg:col-span-5">
+              <span className="inline-flex items-center gap-2 rounded-full border border-[#B4AB99]/70 bg-[#FAF6F0] px-3.5 py-1.5 text-[10px] font-bold tracking-[0.22em] text-[#72271D] uppercase">
+                <HelpCircle className="h-3.5 w-3.5" />
+                Atelier Assistance
+              </span>
+
+              <h2 className="mt-4 font-serif text-3xl leading-[1.08] font-bold text-[#1F201F] sm:text-5xl">
+                Questions Before You Choose.
+              </h2>
+
+              <p className="mt-3.5 max-w-md text-xs leading-relaxed text-[#626560] sm:text-sm">
+                Everything you need to know about our natural weaves, small-batch
+                sizing blocks, 48-hour dispatch, and doorstep exchanges.
+              </p>
+
+              <div className="mt-7 rounded-2xl border border-[#B4AB99]/55 bg-[#FAF6F0] p-5">
+                <p className="text-[10px] font-bold tracking-[0.2em] text-[#72271D] uppercase">
+                  Need Personal Fit Guidance?
+                </p>
+                <p className="mt-1.5 text-xs leading-relaxed text-[#626560]">
+                  Write to our studio tailors at{" "}
+                  <a
+                    href="mailto:atelier@maisonstudio.in"
+                    className="font-semibold text-[#1F201F] underline decoration-[#72271D] underline-offset-4 hover:text-[#72271D]"
+                  >
+                    atelier@maisonstudio.in
+                  </a>{" "}
+                  with your height and chest measurements for a direct block
+                  recommendation.
+                </p>
+              </div>
+            </div>
+
+            {/* Right Single-Open Accordion Column */}
+            <div className="space-y-3.5 lg:col-span-7">
+              {SHOP_FAQS.map((faq, idx) => {
+                const Icon = faq.icon;
+                const isOpen = openFaqIdx === idx;
+
+                return (
+                  <div
+                    key={faq.id}
+                    className={`overflow-hidden rounded-2xl border transition-colors duration-300 ${
+                      isOpen
+                        ? "border-[#72271D]/65 bg-[#FAF6F0] shadow-[0_12px_30px_rgba(31,32,31,0.06)]"
+                        : "border-[#B4AB99]/55 bg-[#FAF6F0]/70 hover:border-[#1F201F]/40"
+                    }`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFaq(idx)}
+                      aria-expanded={isOpen}
+                      className="flex w-full cursor-pointer items-center justify-between gap-4 px-5 py-4 text-left sm:px-6 sm:py-5"
+                    >
+                      <div className="flex min-w-0 items-center gap-3.5 sm:gap-4">
+                        <span
+                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border transition-colors duration-300 ${
+                            isOpen
+                              ? "border-[#72271D] bg-[#72271D] text-[#FAF6F0]"
+                              : "border-[#B4AB99]/60 bg-[#F3EDE4] text-[#1F201F]"
+                          }`}
+                        >
+                          <Icon className="h-4 w-4" />
+                        </span>
+
+                        <div className="min-w-0">
+                          <p className="text-[9px] font-bold tracking-[0.2em] text-[#72271D] uppercase sm:text-[10px]">
+                            {faq.tag}
+                          </p>
+                          <h3 className="mt-0.5 font-serif text-base leading-snug font-bold text-[#1F201F] sm:text-xl">
+                            {faq.question}
+                          </h3>
+                        </div>
+                      </div>
+
+                      <span
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border transition-all duration-300 ${
+                          isOpen
+                            ? "rotate-180 border-[#1F201F] bg-[#1F201F] text-[#FAF6F0]"
+                            : "border-[#B4AB99]/70 bg-transparent text-[#1F201F]"
+                        }`}
+                      >
+                        <ChevronDown className="h-4 w-4" />
+                      </span>
+                    </button>
+
+                    {/* Smooth CSS Grid Expand/Collapse */}
+                    <div
+                      className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
+                        isOpen
+                          ? "grid-rows-[1fr] opacity-100"
+                          : "grid-rows-[0fr] opacity-0"
+                      }`}
+                    >
+                      <div className="min-h-0 overflow-hidden">
+                        <div className="border-t border-[#B4AB99]/30 px-5 pt-3.5 pb-5 pl-[4.25rem] text-xs leading-relaxed text-[#626560] sm:px-6 sm:pb-6 sm:pl-[4.75rem] sm:text-sm">
+                          {faq.answer}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* Unified Slide-Over Filter Sidebar */}
+      <div
+        ref={(el) => {
+          if (el) el.inert = !filterDrawerOpen;
+        }}
+        className={`fixed inset-0 z-50 flex justify-end ${
+          filterDrawerOpen ? "pointer-events-auto" : "pointer-events-none"
+        }`}
+      >
+        <div
+          onClick={() => setFilterDrawerOpen(false)}
+          className={`absolute inset-0 bg-[#1F201F]/55 transition-opacity duration-300 ease-out ${
+            filterDrawerOpen ? "opacity-100" : "opacity-0"
+          }`}
+        />
+
+        <aside
+          className={`relative flex h-[100dvh] w-[88vw] max-w-[380px] flex-col border-l border-[#B4AB99]/40 bg-[#FAF6F0] shadow-2xl will-change-transform transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            filterDrawerOpen ? "translate-x-0" : "translate-x-full"
+          }`}
+        >
+          {/* Sidebar Header */}
+          <div className="flex shrink-0 items-center justify-between border-b border-[#B4AB99]/35 bg-[#F3EDE4] px-6 py-4">
+            <div>
+              <p className="text-[10px] font-bold tracking-[0.22em] text-[#72271D] uppercase">
+                Maison Studio
+              </p>
+              <h2 className="font-serif text-xl font-bold text-[#1F201F]">
+                Refine Catalog
+              </h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => setFilterDrawerOpen(false)}
+              aria-label="Close filters"
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#B4AB99]/70 bg-transparent text-[#1F201F] transition hover:border-[#72271D] hover:text-[#72271D]"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Sidebar Body */}
+          <div className="flex-1 space-y-6 overflow-y-auto overscroll-contain p-6">
+            {/* Instant Search */}
+            <div>
+              <label className="block text-[10px] font-bold tracking-[0.22em] text-[#1F201F] uppercase">
+                Search Pieces
+              </label>
+              <div className="relative mt-2.5">
+                <Search className="pointer-events-none absolute top-1/2 left-3.5 h-3.5 w-3.5 -translate-y-1/2 text-[#626560]" />
+                <input
+                  type="text"
+                  value={searchInput}
+                  onFocus={() => {
+                    searchFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    searchFocusedRef.current = false;
+                  }}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Linen, sweater, coat..."
+                  className="w-full rounded-xl border border-[#B4AB99]/70 bg-[#F3EDE4]/55 py-2.5 pr-8 pl-9 text-xs text-[#1F201F] placeholder-[#626560]/75 outline-none transition focus:border-[#1F201F] focus:bg-[#FAF6F0]"
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput("");
+                      updateFilters({ search: "" });
+                    }}
+                    aria-label="Clear search"
+                    className="absolute top-1/2 right-2.5 -translate-y-1/2 cursor-pointer text-[#626560] hover:text-[#1F201F]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {/* Instant Custom Price */}
+            <div className="border-t border-[#B4AB99]/35 pt-5">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-bold tracking-[0.22em] text-[#1F201F] uppercase">
+                  Price Range (₹)
+                </span>
+                {priceBounds.max > 0 && (
+                  <span className="text-[10px] text-[#626560]">
+                    ₹{priceBounds.min} – ₹{priceBounds.max}
+                  </span>
+                )}
+              </div>
+              <div className="mt-2.5 flex items-center gap-2.5">
+                <input
+                  type="number"
+                  min="0"
+                  value={minPriceDraft}
+                  onFocus={() => {
+                    priceFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    priceFocusedRef.current = false;
+                  }}
+                  onChange={(e) => setMinPriceDraft(e.target.value)}
+                  placeholder={
+                    priceBounds.min ? `Min ₹${priceBounds.min}` : "Min ₹"
+                  }
+                  className="w-full rounded-xl border border-[#B4AB99]/70 bg-[#F3EDE4]/55 px-3 py-2.5 text-xs text-[#1F201F] placeholder-[#626560]/75 outline-none transition focus:border-[#1F201F] focus:bg-[#FAF6F0]"
+                />
+                <span className="text-xs text-[#626560]">–</span>
+                <input
+                  type="number"
+                  min="0"
+                  value={maxPriceDraft}
+                  onFocus={() => {
+                    priceFocusedRef.current = true;
+                  }}
+                  onBlur={() => {
+                    priceFocusedRef.current = false;
+                  }}
+                  onChange={(e) => setMaxPriceDraft(e.target.value)}
+                  placeholder={
+                    priceBounds.max ? `Max ₹${priceBounds.max}` : "Max ₹"
+                  }
+                  className="w-full rounded-xl border border-[#B4AB99]/70 bg-[#F3EDE4]/55 px-3 py-2.5 text-xs text-[#1F201F] placeholder-[#626560]/75 outline-none transition focus:border-[#1F201F] focus:bg-[#FAF6F0]"
+                />
+              </div>
+            </div>
+
+            {/* Multi-Select Sizes */}
+            {availableSizes.length > 0 && (
+              <div className="border-t border-[#B4AB99]/35 pt-5">
+                <div className="flex items-center justify-between">
+                  <p className="text-[10px] font-bold tracking-[0.22em] text-[#1F201F] uppercase">
+                    Size
+                  </p>
+                  {activeSizes.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => updateFilters({ size: "" })}
+                      className="cursor-pointer text-[10px] font-semibold text-[#72271D] hover:underline"
+                    >
+                      Clear ({activeSizes.length})
+                    </button>
+                  )}
+                </div>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  {availableSizes.map((sz) => {
+                    const selected = activeSizes.some(
+                      (s) => s.toUpperCase() === sz
+                    );
+                    return (
+                      <button
+                        key={sz}
+                        type="button"
+                        onClick={() => toggleSizeSelection(sz)}
+                        className={`min-w-[42px] cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                          selected
+                            ? "border-[#1F201F] bg-[#1F201F] text-[#FAF6F0]"
+                            : "border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60"
+                        }`}
+                      >
+                        {sz}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Multi-Select Color Circles */}
+            {availableColors.length > 0 && (
+              <div className="border-t border-[#B4AB99]/35 pt-5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-[10px] font-bold tracking-[0.22em] text-[#1F201F] uppercase">
+                    Colors
+                  </p>
+                  {activeColors.length > 0 && (
+                    <div className="flex items-center gap-1.5">
+                      {activeColors.map((clrName) => (
+                        <span
+                          key={clrName}
+                          title={clrName}
+                          style={{
+                            backgroundColor: getColorCodeByName(clrName),
+                          }}
+                          className="h-3.5 w-3.5 rounded-full border border-[#1F201F]/35"
+                        />
+                      ))}
+                      <button
+                        type="button"
+                        onClick={() => updateFilters({ color: "" })}
+                        className="ml-1 cursor-pointer text-[10px] font-semibold text-[#72271D] hover:underline"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+                </div>
+                <div className="mt-3 flex flex-wrap items-center gap-3">
+                  {availableColors.map((clr) => {
+                    const selected = activeColors.some(
+                      (c) => c.toLowerCase() === clr.name.toLowerCase()
+                    );
+                    return (
+                      <div key={clr.name} className="group/swatch relative">
+                        <button
+                          type="button"
+                          onClick={() => toggleColorSelection(clr.name)}
+                          title={clr.name}
+                          aria-label={clr.name}
+                          style={{ backgroundColor: clr.code }}
+                          className={`flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border transition ${
+                            selected
+                              ? "scale-110 border-[#72271D] ring-2 ring-[#72271D]/35"
+                              : "border-[#1F201F]/30 hover:scale-105"
+                          }`}
+                        >
+                          {selected && (
+                            <Check className="h-3.5 w-3.5 text-[#FAF6F0] drop-shadow" />
+                          )}
+                        </button>
+                        <span className="pointer-events-none absolute -top-7 left-1/2 z-20 -translate-x-1/2 rounded bg-[#1F201F] px-2 py-0.5 text-[10px] font-medium whitespace-nowrap text-[#FAF6F0] opacity-0 transition-opacity duration-150 group-hover/swatch:opacity-100">
+                          {clr.name}
+                        </span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* Curated Edits */}
+            <div className="border-t border-[#B4AB99]/35 pt-5">
+              <p className="text-[10px] font-bold tracking-[0.22em] text-[#1F201F] uppercase">
+                Curated Edits
+              </p>
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {curatedOptions.map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() =>
+                      updateFilters({ [item.key]: !item.active })
+                    }
+                    className={`cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition ${
+                      item.active
+                        ? "border-[#72271D] bg-[#72271D] text-[#FAF6F0]"
+                        : "border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60"
+                    }`}
+                  >
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          {/* Sidebar Footer */}
+          <div className="flex shrink-0 items-center gap-3 border-t border-[#B4AB99]/35 bg-[#F3EDE4] p-5">
+            {activeChips.length > 0 && (
+              <button
+                type="button"
+                onClick={clearAllFilters}
+                className="flex-1 cursor-pointer rounded-xl border border-[#1F201F]/40 bg-transparent py-3 text-xs font-semibold text-[#1F201F] transition hover:border-[#1F201F] hover:bg-[#FAF6F0]/60"
+              >
+                Reset
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setFilterDrawerOpen(false)}
+              className="flex-1 cursor-pointer rounded-xl bg-[#72271D] py-3 text-xs font-semibold text-[#FAF6F0] transition hover:bg-[#5A1E16]"
+            >
+              Show {totalItems} Pieces
+            </button>
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+};
+
+export default Shop;

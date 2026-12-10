@@ -442,14 +442,25 @@ const Home = () => {
           axios.get("http://localhost:5000/api/config"),
         ]);
 
-        const activeCats = (catRes.data.categories || []).filter(
-          (c) => c.isActive !== false
-        );
+        // Only top-level Main Categories (exclude Headings & Subcategories), in exact saved order
+        const activeMainCats = (catRes.data.categories || [])
+          .filter(
+            (c) =>
+              c.isActive !== false &&
+              !c.parentCategory &&
+              (!c.categoryType || c.categoryType === "main")
+          )
+          .sort((a, b) => {
+            const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+            if (orderDiff !== 0) return orderDiff;
+            return new Date(a.createdAt || 0) - new Date(b.createdAt || 0);
+          });
+
         const activeProds = (prodRes.data.products || []).filter(
           (p) => p.isActive !== false
         );
 
-        setCategories(activeCats);
+        setCategories(activeMainCats);
         setProducts(activeProds);
         if (configRes.data.config) {
           setStoreConfig(configRes.data.config);
@@ -536,17 +547,17 @@ const Home = () => {
     stylistTabs.find((t) => t.id === fitOccasion)?.label || "New Arrivals";
 
   const recommendedProducts = products
-  .filter((item) => {
-    if (fitOccasion === "NEW_ARRIVAL" && !item.isNewArrival) return false;
-    if (fitOccasion === "BEST_SELLER" && !item.isBestSeller) return false;
-    if (fitOccasion === "FEATURED" && !item.isFeatured) return false;
+    .filter((item) => {
+      if (fitOccasion === "NEW_ARRIVAL" && !item.isNewArrival) return false;
+      if (fitOccasion === "BEST_SELLER" && !item.isBestSeller) return false;
+      if (fitOccasion === "FEATURED" && !item.isFeatured) return false;
 
-    const effectivePrice = getDefaultProductPrice(item);
-    if (fitBudget === "UNDER_2500") return effectivePrice <= 2500;
-    if (fitBudget === "LUXE") return effectivePrice > 2500;
-    return true;
-  })
-  .slice(0, 6);
+      const effectivePrice = getDefaultProductPrice(item);
+      if (fitBudget === "UNDER_2500") return effectivePrice <= 2500;
+      if (fitBudget === "LUXE") return effectivePrice > 2500;
+      return true;
+    })
+    .slice(0, 6);
 
   const isCatSliderDesktop = categories.length > 4;
   const isProdSliderDesktop = displayedProducts.length > 4;
@@ -789,6 +800,7 @@ const Home = () => {
         </div>
       </section>
 
+      {/* Shop by Collection — Main Categories Only, No Loop, Desktop Slider Only When > 4 */}
       <section className="mx-auto max-w-[1320px] px-4 py-16 sm:px-6 sm:py-24 lg:px-8 lg:py-28">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
           <div>
@@ -852,15 +864,26 @@ const Home = () => {
         ) : (
           <div className="mt-10 sm:mt-12">
             <Swiper
+              key={`collections-${categories.length}`}
               onSwiper={(swiper) => {
                 catSwiperRef.current = swiper;
               }}
+              loop={false}
+              watchOverflow={true}
               spaceBetween={16}
               slidesPerView={1.18}
               speed={550}
               breakpoints={{
-                640: { slidesPerView: 2.15, spaceBetween: 20 },
-                1024: { slidesPerView: 4, spaceBetween: 24 },
+                640: {
+                  slidesPerView: 2.15,
+                  spaceBetween: 20,
+                  allowTouchMove: true,
+                },
+                1024: {
+                  slidesPerView: 4,
+                  spaceBetween: 24,
+                  allowTouchMove: isCatSliderDesktop,
+                },
               }}
             >
               {categories.map((cat, idx) => {
@@ -1593,12 +1616,22 @@ const Home = () => {
               onSwiper={(swiper) => {
                 prodSwiperRef.current = swiper;
               }}
+              loop={false}
+              watchOverflow={true}
               spaceBetween={16}
               slidesPerView={1.18}
               speed={550}
               breakpoints={{
-                640: { slidesPerView: 2.15, spaceBetween: 20 },
-                1024: { slidesPerView: 4, spaceBetween: 28 },
+                640: {
+                  slidesPerView: 2.15,
+                  spaceBetween: 20,
+                  allowTouchMove: true,
+                },
+                1024: {
+                  slidesPerView: 4,
+                  spaceBetween: 28,
+                  allowTouchMove: isProdSliderDesktop,
+                },
               }}
             >
               {displayedProducts.map((product) => (
@@ -1735,7 +1768,10 @@ const Home = () => {
                     {bottomPiece?.name}
                   </Link>
                   <span className="text-xs font-bold text-[#626560]">
-                    ₹{getDefaultProductPrice(bottomPiece).toLocaleString("en-IN")}
+                    ₹
+                    {getDefaultProductPrice(bottomPiece).toLocaleString(
+                      "en-IN"
+                    )}
                   </span>
                 </div>
               </div>
@@ -2039,7 +2075,10 @@ const Home = () => {
                               {item.name}
                             </p>
                             <p className="mt-1 text-xs font-semibold text-[#B4AB99]">
-                              ₹{getDefaultProductPrice(item).toLocaleString("en-IN")}
+                              ₹
+                              {getDefaultProductPrice(item).toLocaleString(
+                                "en-IN"
+                              )}
                             </p>
                           </div>
                         </Link>
@@ -2153,34 +2192,35 @@ const Home = () => {
         </div>
       </section>
 
-      <section className="border-t border-[#B4AB99]/30 bg-[#1F201F] py-20 text-[#FAF6F0] lg:py-32">
+      {/* Warm Ivory Private Dispatch — creates clean contrast above Deep Oxblood Footer */}
+      <section className="border-t border-[#B4AB99]/40 bg-[#FAF6F0] py-20 text-[#1F201F] lg:py-32">
         <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 items-end gap-10 lg:grid-cols-12 lg:gap-12">
             <div className="lg:col-span-7">
-              <p className="text-[11px] font-semibold tracking-[0.28em] text-[#B4AB99] uppercase">
+              <p className="text-[11px] font-semibold tracking-[0.28em] text-[#72271D] uppercase">
                 The Maison Private Dispatch
               </p>
-              <h2 className="mt-4 font-serif text-4xl leading-[1.06] font-bold text-[#FAF6F0] sm:text-6xl lg:text-7xl">
+              <h2 className="mt-4 font-serif text-4xl leading-[1.06] font-bold text-[#1F201F] sm:text-6xl lg:text-7xl">
                 First Word on Every Numbered Drop.
               </h2>
             </div>
 
             <div className="lg:col-span-5">
-              <p className="text-sm leading-relaxed text-[#B4AB99]">
+              <p className="text-sm leading-relaxed text-[#626560]">
                 Join our quiet studio dispatch for early capsule links and
                 fabric notes. Zero clutter, sent only when a new weave leaves
                 the loom.
               </p>
 
               {subscribed ? (
-                <div className="mt-8 border-b border-[#72271D] pb-4 text-sm font-semibold text-[#FAF6F0]">
+                <div className="mt-8 border-b border-[#72271D] pb-4 text-sm font-semibold text-[#72271D]">
                   You are on the Maison private list. Expect our next preview
                   shortly.
                 </div>
               ) : (
                 <form
                   onSubmit={handleSubscribe}
-                  className="mt-8 flex items-center gap-4 border-b border-[#B4AB99]/60 pb-3 transition focus-within:border-[#FAF6F0]"
+                  className="mt-8 flex items-center gap-4 border-b border-[#1F201F]/35 pb-3 transition focus-within:border-[#72271D]"
                 >
                   <input
                     type="email"
@@ -2188,11 +2228,11 @@ const Home = () => {
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="your.email@domain.com"
-                    className="w-full bg-transparent py-2 text-base text-[#FAF6F0] placeholder-[#B4AB99]/60 outline-none"
+                    className="w-full bg-transparent py-2 text-base text-[#1F201F] placeholder-[#626560]/70 outline-none"
                   />
                   <button
                     type="submit"
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold tracking-[0.2em] text-[#FAF6F0] uppercase transition hover:text-[#B4AB99]"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-2 text-xs font-semibold tracking-[0.2em] text-[#72271D] uppercase transition hover:text-[#1F201F]"
                   >
                     <span>Join</span>
                     <ArrowRight className="h-4 w-4" />
