@@ -45,6 +45,7 @@ const INITIAL_FORM = {
   existingImageUrl: "",
   imageFile: null,
   imagePreview: "",
+  removeImage: false,
 };
 
 const compressWideBanner = (file, maxWidth = 1800, quality = 0.84) => {
@@ -249,6 +250,7 @@ const Banners = () => {
       existingImageUrl: banner.image?.url || "",
       imageFile: null,
       imagePreview: "",
+      removeImage: false,
     });
     setFormError("");
     setIsModalOpen(true);
@@ -269,9 +271,20 @@ const Banners = () => {
       ...prev,
       imageFile: file,
       imagePreview: previewUrl,
+      removeImage: false,
     }));
     setFormError("");
     e.target.value = "";
+  };
+
+  const handleRemoveImage = () => {
+    setForm((prev) => ({
+      ...prev,
+      imageFile: null,
+      imagePreview: "",
+      existingImageUrl: "",
+      removeImage: true,
+    }));
   };
 
   const handleSubmit = async (e) => {
@@ -285,10 +298,6 @@ const Banners = () => {
       setFormError(
         "Please select which category or subcategory this banner belongs to."
       );
-      return;
-    }
-    if (!editingBanner && !form.imageFile) {
-      setFormError("Please select a wide banner photo from your computer.");
       return;
     }
     if (form.primaryButtonText.trim() && !form.primaryButtonLink) {
@@ -318,6 +327,10 @@ const Banners = () => {
       formData.append("secondaryButtonText", form.secondaryButtonText.trim());
       formData.append("secondaryButtonLink", form.secondaryButtonLink.trim());
       formData.append("isActive", form.isActive);
+
+      if (form.removeImage) {
+        formData.append("removeImage", "true");
+      }
 
       if (form.imageFile) {
         const optimized = await compressWideBanner(form.imageFile);
@@ -444,7 +457,7 @@ const Banners = () => {
           </h2>
           <p className="mt-1 text-xs text-[#626560]">
             Add 1 banner for a static hero, or 2+ banners on the same page to
-            automatically turn on a slider.
+            automatically turn on a slider. Image is optional.
           </p>
         </div>
 
@@ -555,7 +568,7 @@ const Banners = () => {
             No banners added here yet
           </p>
           <p className="mt-1 text-xs text-[#626560]">
-            Click &quot;Add New Banner&quot; to upload a hero or collection
+            Click &quot;Add New Banner&quot; to publish a hero or collection
             banner.
           </p>
         </div>
@@ -589,21 +602,18 @@ const Banners = () => {
                 }`}
               >
                 <div className="relative aspect-[16/6] w-full overflow-hidden bg-[#1F201F]">
-                  {banner.image?.url ? (
-                    <img
-                      src={banner.image.url}
-                      alt={banner.title}
-                      className="h-full w-full object-cover"
-                    />
-                  ) : (
-                    <div className="flex h-full w-full items-center justify-center text-[#FAF6F0]/50">
-                      <ImageIcon className="h-8 w-8" />
-                    </div>
+                  {banner.image?.url && (
+                    <>
+                      <img
+                        src={banner.image.url}
+                        alt={banner.title}
+                        className="h-full w-full object-cover"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-r from-[#1F201F]/75 via-[#1F201F]/35 to-transparent" />
+                    </>
                   )}
 
-                  <div className="absolute inset-0 bg-gradient-to-r from-[#1F201F]/75 via-[#1F201F]/35 to-transparent" />
-
-                  <div className="absolute inset-y-0 left-0 flex max-w-[75%] flex-col justify-center p-5 text-[#FAF6F0]">
+                  <div className="absolute inset-y-0 left-0 flex max-w-[78%] flex-col justify-center p-5 text-[#FAF6F0]">
                     {banner.badge && (
                       <span className="mb-1 inline-block w-fit rounded-md bg-[#72271D] px-2 py-0.5 text-[9px] font-bold uppercase tracking-[0.16em]">
                         {banner.badge}
@@ -620,6 +630,11 @@ const Banners = () => {
                   </div>
 
                   <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                    {!banner.image?.url && (
+                      <span className="rounded-full border border-[#FAF6F0]/25 bg-[#1F201F]/90 px-2.5 py-1 text-[10px] font-semibold text-[#B4AB99]">
+                        Solid BG
+                      </span>
+                    )}
                     {banner.isActive && slidesInSameSlot >= 2 && (
                       <span className="inline-flex items-center gap-1 rounded-full bg-[#FAF6F0]/95 px-2.5 py-1 text-[10px] font-bold text-[#72271D]">
                         <Sparkles className="h-3 w-3" />
@@ -809,29 +824,42 @@ const Banners = () => {
             )}
           </div>
 
-          {/* Wide Image Upload Picker */}
+          {/* Optional Wide Image Upload Picker */}
           <div className="rounded-xl border border-[#B4AB99]/45 bg-[#FAF6F0]/60 p-3.5">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div>
                 <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#1F201F]">
-                  Banner Image *
+                  Banner Image (Optional)
                 </p>
                 <p className="text-[11px] text-[#626560]">
-                  Recommended: Wide landscape photo (1600×500 px) —
-                  auto-compressed on save
+                  Leave empty to use solid Maison dark background (#1F201F) with
+                  text &amp; buttons
                 </p>
               </div>
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#72271D] px-3.5 py-2 text-[11px] font-semibold text-[#FAF6F0] transition hover:bg-[#5A1E16]">
-                <Upload className="h-3.5 w-3.5" />
-                <span>{previewUrl ? "Change Image" : "Choose Image"}</span>
-                <input
-                  type="file"
-                  accept="image/*"
-                  onChange={handleImagePick}
-                  className="hidden"
-                />
-              </label>
+              <div className="flex items-center gap-2">
+                {previewUrl && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveImage}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#72271D]/35 bg-white px-3 py-2 text-[11px] font-semibold text-[#72271D] transition hover:bg-[#72271D] hover:text-[#FAF6F0]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Remove</span>
+                  </button>
+                )}
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#72271D] px-3.5 py-2 text-[11px] font-semibold text-[#FAF6F0] transition hover:bg-[#5A1E16]">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>{previewUrl ? "Change Image" : "Add Image"}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleImagePick}
+                    className="hidden"
+                  />
+                </label>
+              </div>
             </div>
 
             {previewUrl ? (
@@ -843,13 +871,13 @@ const Banners = () => {
                 />
               </div>
             ) : (
-              <label className="flex aspect-[16/5] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[#B4AB99] bg-white text-center transition hover:border-[#72271D]">
-                <ImageIcon className="h-6 w-6 text-[#626560]" />
-                <span className="mt-1.5 text-xs font-semibold text-[#1F201F]">
-                  Click to select wide banner image from folder
+              <label className="flex aspect-[16/5] cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-[#B4AB99]/60 bg-[#1F201F] text-center transition hover:border-[#FAF6F0]/70">
+                <ImageIcon className="h-6 w-6 text-[#B4AB99]" />
+                <span className="mt-1.5 text-xs font-semibold text-[#FAF6F0]">
+                  Solid #1F201F Background Active (Click to upload optional photo)
                 </span>
-                <span className="text-[11px] text-[#626560]">
-                  PNG, JPG, WEBP
+                <span className="text-[11px] text-[#B4AB99]">
+                  PNG, JPG, WEBP · Recommended 1600×500 px
                 </span>
                 <input
                   type="file"
@@ -906,7 +934,7 @@ const Banners = () => {
               onChange={(e) =>
                 setForm((prev) => ({ ...prev, description: e.target.value }))
               }
-              className="w-full rounded-xl border border-[#B4AB99]/60 bg-white px-3.5 py-2 text-sm text-[#1F201F] outline-none focus:border-[#72271D]"
+              className="w-full rounded-xl border border-[#B4AB99]/60 bg-white px-3.5 py-2.5 text-sm text-[#1F201F] outline-none focus:border-[#72271D]"
             />
           </div>
 
@@ -1032,7 +1060,7 @@ const Banners = () => {
               className="cursor-pointer rounded-xl bg-[#72271D] px-6 py-2.5 text-xs font-semibold text-[#FAF6F0] transition hover:bg-[#5A1E16] disabled:opacity-60"
             >
               {submitting
-                ? "Uploading..."
+                ? "Saving..."
                 : editingBanner
                 ? "Save Changes"
                 : "Publish Banner"}

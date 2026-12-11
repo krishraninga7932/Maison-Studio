@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import axios from "axios";
+import { Swiper, SwiperSlide } from "swiper/react";
+import { Autoplay, EffectFade } from "swiper/modules";
+import "swiper/css";
+import "swiper/css/effect-fade";
 import {
   SlidersHorizontal,
   X,
@@ -15,6 +19,10 @@ import {
   Heart,
   ShoppingBag,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  ArrowRight,
+  Sparkles,
   Ruler,
   Leaf,
   Truck,
@@ -381,7 +389,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
           {/* Hover Floating Variant Overlay on Card Image */}
           {availableSizeVariants.length > 0 && (
             <div className="pointer-events-none absolute inset-x-2 bottom-2 z-10 translate-y-2 opacity-0 transition-all duration-300 ease-out group-hover:pointer-events-auto group-hover:translate-y-0 group-hover:opacity-100 sm:inset-x-3 sm:bottom-3">
-              <div className="flex items-center justify-between gap-2 rounded-2xl border border-[#B4AB99]/50 bg-[#FAF6F0]/95 px-2.5 py-2 shadow-[0_10px_28px_rgba(31,32,31,0.14)] backdrop-blur-md sm:px-3.5 sm:py-2.5">
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-[#B4AB99]/50 bg-[#FAF6F0]/95 px-2.5 py-2 shadow-[0_10px_28px_rgba(31,32,31,0.14)] backdrop-blur-md sm:px-3.5 sm:py-2.5">
                 <span className="min-w-0 flex-1 truncate text-[9px] font-bold tracking-[0.14em] text-[#626560] uppercase sm:text-[10px]">
                   {activeColorGroup?.name || product.category?.name || "Sizes"}
                 </span>
@@ -401,7 +409,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
                           e.stopPropagation();
                           setSelectedSize(szObj.sizeLabel);
                         }}
-                        className={`min-w-[24px] cursor-pointer rounded-lg px-1.5 py-1 text-center text-[10px] font-bold transition sm:min-w-[28px] sm:px-2 sm:text-[11px] ${
+                        className={`min-w-[24px] cursor-pointer rounded-md px-1.5 py-1 text-center text-[10px] font-bold transition sm:min-w-[28px] sm:px-2 sm:text-[11px] ${
                           !szObj.inStock
                             ? "cursor-not-allowed bg-[#F3EDE4]/50 text-[#626560]/40 line-through"
                             : isSelected
@@ -462,7 +470,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
           </Link>
 
           {/* Price + Squarish ADD Button (Emerald Green on Added) */}
-          <div className="mt-1 flex items-center justify-between gap-2">
+          <div className="mt-1.5 flex items-center justify-between gap-2">
             <div className="flex min-w-0 flex-wrap items-baseline gap-1.5">
               <span className="text-xs font-bold text-[#1F201F] sm:text-sm">
                 ₹{finalPrice.toLocaleString("en-IN")}
@@ -478,7 +486,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
               type="button"
               disabled={isOutOfStock}
               onClick={handleAddToCartClick}
-              className={`inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-[10px] font-bold tracking-[0.12em] uppercase transition-colors duration-200 sm:px-3.5 sm:py-2 sm:text-[11px] ${
+              className={`inline-flex shrink-0 cursor-pointer items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[10px] font-bold tracking-[0.12em] uppercase transition-colors duration-200 sm:px-3.5 sm:py-2 sm:text-[11px] ${
                 isOutOfStock
                   ? "cursor-not-allowed bg-[#F3EDE4] text-[#626560]"
                   : addedFeedback
@@ -533,6 +541,12 @@ const Shop = ({ onAddToCart }) => {
     [activeSizeParam]
   );
 
+  // Banner & Catalog States
+  const [allBanners, setAllBanners] = useState([]);
+  const [bannersLoading, setBannersLoading] = useState(true);
+  const [currentBannerSlide, setCurrentBannerSlide] = useState(0);
+  const shopBannerSwiperRef = useRef(null);
+
   const [categories, setCategories] = useState([]);
   const [products, setProducts] = useState([]);
   const [allCatalogProducts, setAllCatalogProducts] = useState([]);
@@ -542,13 +556,13 @@ const Shop = ({ onAddToCart }) => {
   const [mobileCols, setMobileCols] = useState(2);
   const [desktopCols, setDesktopCols] = useState(4);
 
-  // Manual 50-item batch count (50 -> 100 -> 150... only on user click)
+  // Manual 50-item batch count
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  // Single-open FAQ Accordion state (index 0 open by default; opening one closes others)
+  // Single-open FAQ Accordion state
   const [openFaqIdx, setOpenFaqIdx] = useState(0);
 
-  // Unified Slide-Over Filter Sidebar State (Both Desktop & Mobile)
+  // Unified Slide-Over Filter Sidebar State
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
   // Draft states for instant debounced typing without losing focus
@@ -572,7 +586,6 @@ const Shop = ({ onAddToCart }) => {
     }
   }, [activeMinPrice, activeMaxPrice]);
 
-  // Lock background scroll while filter sidebar is open
   useEffect(() => {
     document.body.style.overflow = filterDrawerOpen ? "hidden" : "";
     return () => {
@@ -580,7 +593,6 @@ const Shop = ({ onAddToCart }) => {
     };
   }, [filterDrawerOpen]);
 
-  // Reset visible count back to 50 whenever filters or sort change
   useEffect(() => {
     setVisibleCount(PAGE_SIZE);
   }, [
@@ -615,7 +627,6 @@ const Shop = ({ onAddToCart }) => {
     );
   };
 
-  // Multi-select toggle helpers for Size & Color
   const toggleSizeSelection = (sizeVal) => {
     const exists = activeSizes.some(
       (s) => s.toLowerCase() === sizeVal.toLowerCase()
@@ -661,22 +672,30 @@ const Shop = ({ onAddToCart }) => {
     return () => clearTimeout(timer);
   }, [minPriceDraft, maxPriceDraft]);
 
-  const clearAllFilters = () => {
+  const clearAttributeFilters = () => {
     searchFocusedRef.current = false;
     priceFocusedRef.current = false;
     setSearchInput("");
     setMinPriceDraft("");
     setMaxPriceDraft("");
-    setSearchParams({}, { replace: true });
+    if (activeCategory) {
+      setSearchParams({ category: activeCategory }, { replace: true });
+    } else {
+      setSearchParams({}, { replace: true });
+    }
   };
 
-  // Fetch categories & full catalog metadata once
+  // 1. FETCH BANNERS + CATEGORIES + CATALOG METADATA
   useEffect(() => {
     let ignore = false;
 
-    const loadMetadata = async () => {
+    const loadBannersAndMetadata = async () => {
+      setBannersLoading(true);
       try {
-        const [catRes, allProdRes] = await Promise.all([
+        const [bannerRes, catRes, allProdRes] = await Promise.all([
+          axios.get("http://localhost:5000/api/banners", {
+            params: { activeOnly: true },
+          }),
           axios.get("http://localhost:5000/api/categories"),
           axios.get("http://localhost:5000/api/products", {
             params: { activeOnly: true },
@@ -684,6 +703,8 @@ const Shop = ({ onAddToCart }) => {
         ]);
 
         if (!ignore) {
+          setAllBanners(bannerRes.data.banners || []);
+
           const activeCats = (catRes.data.categories || [])
             .filter((c) => c.isActive !== false)
             .sort((a, b) => {
@@ -696,11 +717,18 @@ const Shop = ({ onAddToCart }) => {
           setAllCatalogProducts(allProdRes.data.products || []);
         }
       } catch (err) {
-        console.error("Shop metadata error:", err);
+        console.error("Shop banners & metadata error:", err);
+        if (!ignore) {
+          setAllBanners([]);
+        }
+      } finally {
+        if (!ignore) {
+          setBannersLoading(false);
+        }
       }
     };
 
-    loadMetadata();
+    loadBannersAndMetadata();
     return () => {
       ignore = true;
     };
@@ -754,6 +782,76 @@ const Shop = ({ onAddToCart }) => {
       ) || null
     );
   }, [categories, activeSubCategory]);
+
+  // Match Admin banners by exact placement & category (supports both Image & Solid #1F201F BG banners)
+  const activePageBanners = useMemo(() => {
+    const activeOnly = allBanners.filter(
+      (b) =>
+        b.isActive !== false &&
+        (b.placement || "").trim().toLowerCase() !== "home_hero"
+    );
+    if (activeOnly.length === 0) return [];
+
+    // 1. Subcategory-specific banner first (if admin created one for this subcategory)
+    if (matchedSubCat) {
+      const subId = String(matchedSubCat._id);
+      const subBanners = activeOnly.filter(
+        (b) => b.placement === "category" && getRefId(b.category) === subId
+      );
+      if (subBanners.length > 0) return subBanners;
+    }
+
+    // 2. Main Category banners (e.g. Men: 2 banners, Women: 3 banners)
+    if (matchedMainCat) {
+      const mainId = String(matchedMainCat._id);
+      return activeOnly.filter(
+        (b) => b.placement === "category" && getRefId(b.category) === mainId
+      );
+    }
+
+    // 3. Dedicated curated pages
+    if (isNewArrival) {
+      return activeOnly.filter((b) => b.placement === "new_arrivals");
+    }
+    if (isBestSeller) {
+      return activeOnly.filter((b) => b.placement === "best_sellers");
+    }
+    if (isOnSale) {
+      return activeOnly.filter((b) => b.placement === "on_sale");
+    }
+
+    // 4. Shop All page
+    return activeOnly.filter((b) => b.placement === "shop_all");
+  }, [
+    allBanners,
+    matchedMainCat,
+    matchedSubCat,
+    isNewArrival,
+    isBestSeller,
+    isOnSale,
+  ]);
+
+  useEffect(() => {
+    setCurrentBannerSlide(0);
+  }, [activeCategory, activeSubCategory, activePageBanners.length]);
+
+  // Flat list of subcategories for active collection (excludes redundant "Shop All" links)
+  const collectionSubCategories = useMemo(() => {
+    if (!matchedMainCat) return [];
+    const fromHeadings = matchedMainCat.headings.flatMap((h) => h.items || []);
+    const combined = [...fromHeadings, ...(matchedMainCat.directLinks || [])];
+
+    const seenIds = new Set();
+    return combined.filter((sub) => {
+      const id = String(sub._id);
+      if (seenIds.has(id)) return false;
+      seenIds.add(id);
+
+      const cleanName = (sub.name || "").trim().toLowerCase();
+      if (/^shop\s*all\b/i.test(cleanName)) return false;
+      return true;
+    });
+  }, [matchedMainCat]);
 
   // Dynamic colors, sizes, and catalog min/max bounds strictly from backend products
   const { availableColors, availableSizes, priceBounds } = useMemo(() => {
@@ -852,7 +950,6 @@ const Shop = ({ onAddToCart }) => {
           );
         }
 
-        // Deterministic sorting (Oldest First removed)
         if (activeSort === "newest") {
           list.sort(
             (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
@@ -898,7 +995,7 @@ const Shop = ({ onAddToCart }) => {
     activeSort,
   ]);
 
-  // Manual 50-item batch slicing (shows Load More ONLY when > 50 items remain)
+  // Manual 50-item batch slicing
   const totalItems = products.length;
   const displayedProducts = useMemo(
     () => products.slice(0, visibleCount),
@@ -918,8 +1015,8 @@ const Shop = ({ onAddToCart }) => {
     return `${mobilePart} sm:grid-cols-2 ${desktopPart}`;
   }, [mobileCols, desktopCols]);
 
-  // Single banner text synced with admin category/subcategory input
-  const bannerTitle = useMemo(() => {
+  // Default header title & subtitle (used when no admin banner exists for this slot)
+  const defaultHeaderTitle = useMemo(() => {
     if (matchedMainCat && matchedSubCat) {
       return `${matchedMainCat.name} · ${matchedSubCat.name}`;
     }
@@ -941,21 +1038,15 @@ const Shop = ({ onAddToCart }) => {
     activeSearch,
   ]);
 
-  const bannerSubtitle = useMemo(() => {
+  const defaultHeaderSubtitle = useMemo(() => {
     if (matchedSubCat?.description) return matchedSubCat.description;
     if (matchedMainCat?.description) return matchedMainCat.description;
     return "Small-batch natural weaves drafted in-house with quiet architectural structure.";
   }, [matchedSubCat, matchedMainCat]);
 
+  // Active chips for attribute/subcategory filters
   const activeChips = useMemo(() => {
     const list = [];
-    if (matchedMainCat) {
-      list.push({
-        key: "cat",
-        label: matchedMainCat.name,
-        onRemove: () => updateFilters({ category: "", subCategory: "" }),
-      });
-    }
     if (matchedSubCat) {
       list.push({
         key: "sub",
@@ -1039,7 +1130,6 @@ const Shop = ({ onAddToCart }) => {
     }
     return list;
   }, [
-    matchedMainCat,
     matchedSubCat,
     isNewArrival,
     isBestSeller,
@@ -1066,23 +1156,266 @@ const Shop = ({ onAddToCart }) => {
 
   return (
     <div className="min-h-screen bg-[#FAF6F0] pt-16 text-[#1F201F] sm:pt-20">
-      {/* Editorial Collection Banner */}
-      <section className="border-b border-[#B4AB99]/35 bg-[#F3EDE4] py-8 sm:py-12">
-        <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <nav
-              aria-label="Breadcrumb"
-              className="flex items-center gap-2 text-[11px] font-medium text-[#626560]"
-            >
+      {/* =====================================================================
+          TOP BANNER AREA:
+          - If Admin banner(s) exist for this placement/category -> Dynamic Hero Slider
+            (Renders uploaded image OR solid #1F201F Maison BG like Home.jsx)
+          - If NO Admin banner exists -> Default #F3EDE4 Editorial Header
+         ===================================================================== */}
+      {bannersLoading ? (
+        <section className="border-b border-[#B4AB99]/35 bg-[#F3EDE4] py-10 sm:py-14">
+          <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
+            <div className="h-3 w-36 animate-pulse rounded bg-[#B4AB99]/35" />
+            <div className="mt-4 h-10 w-72 animate-pulse rounded bg-[#B4AB99]/35 sm:h-12 sm:w-96" />
+          </div>
+        </section>
+      ) : activePageBanners.length > 0 ? (
+        <section className="relative h-[54vh] min-h-[400px] max-h-[620px] w-full overflow-hidden bg-[#1F201F] sm:h-[62vh]">
+          <Swiper
+            key={`${activeCategory}-${activeSubCategory}-${activePageBanners.length}`}
+            modules={[Autoplay, EffectFade]}
+            effect="fade"
+            fadeEffect={{ crossFade: true }}
+            loop={activePageBanners.length > 1}
+            speed={900}
+            autoplay={
+              activePageBanners.length > 1
+                ? { delay: 5500, disableOnInteraction: false }
+                : false
+            }
+            onSwiper={(swiper) => {
+              shopBannerSwiperRef.current = swiper;
+            }}
+            onSlideChange={(swiper) => {
+              setCurrentBannerSlide(swiper.realIndex);
+            }}
+            className="h-full w-full"
+          >
+            {activePageBanners.map((banner, index) => {
+              const isActive = index === currentBannerSlide;
+              const hasPrimaryBtn =
+                banner.primaryButtonText && banner.primaryButtonLink;
+              const hasSecondaryBtn =
+                banner.secondaryButtonText && banner.secondaryButtonLink;
+
+              return (
+                <SwiperSlide
+                  key={banner._id}
+                  className="relative h-full w-full bg-[#1F201F]"
+                >
+                  {banner.image?.url && (
+                    <>
+                      <img
+                        src={banner.image.url}
+                        alt={banner.title || defaultHeaderTitle}
+                        loading="eager"
+                        style={{
+                          transform: isActive ? "scale(1.06)" : "scale(1)",
+                          transition: "transform 6500ms ease-out",
+                          willChange: "transform",
+                        }}
+                        className="absolute inset-0 h-full w-full object-cover object-center"
+                      />
+                      <div className="absolute inset-0 bg-gradient-to-r from-[#1F201F]/90 via-[#1F201F]/58 to-[#1F201F]/20" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#1F201F]/70 via-transparent to-transparent" />
+                    </>
+                  )}
+
+                  <div className="relative z-10 mx-auto flex h-full max-w-[1320px] items-center px-4 pb-12 sm:px-6 sm:pb-0 lg:px-8">
+                    <div
+                      className={`max-w-2xl transition-all duration-700 ease-out ${
+                        isActive
+                          ? "translate-y-0 opacity-100"
+                          : "translate-y-5 opacity-0"
+                      }`}
+                    >
+                      <div className="flex flex-wrap items-center gap-3">
+                        {banner.badge && (
+                          <span className="inline-flex items-center gap-2 rounded-full border border-[#B4AB99]/40 bg-[#1F201F]/80 px-3.5 py-1.5 text-[10px] font-semibold tracking-[0.2em] text-[#FAF6F0] uppercase sm:px-4 sm:text-[11px]">
+                            <Sparkles className="h-3.5 w-3.5 text-[#B4AB99]" />
+                            {banner.badge}
+                          </span>
+                        )}
+                        {activePageBanners.length > 1 && (
+                          <span className="text-xs font-semibold tracking-[0.22em] text-[#B4AB99]">
+                            0{index + 1} / 0{activePageBanners.length}
+                          </span>
+                        )}
+                      </div>
+
+                      {banner.title && (
+                        <h1 className="mt-4 font-serif text-3xl leading-[1.08] font-bold tracking-tight text-[#FAF6F0] sm:mt-5 sm:text-5xl lg:text-6xl">
+                          {banner.title}
+                        </h1>
+                      )}
+
+                      {banner.description && (
+                        <p className="mt-3 max-w-lg text-xs leading-relaxed text-[#FAF6F0]/85 sm:mt-4 sm:text-sm">
+                          {banner.description}
+                        </p>
+                      )}
+
+                      {(hasPrimaryBtn || hasSecondaryBtn) && (
+                        <div className="mt-6 flex flex-wrap items-center gap-3 sm:mt-8 sm:gap-4">
+                          {hasPrimaryBtn && (
+                            <Link
+                              to={banner.primaryButtonLink}
+                              className="inline-flex items-center gap-2 rounded-xl bg-[#72271D] px-5 py-3 text-xs font-semibold tracking-[0.16em] text-[#FAF6F0] uppercase transition duration-300 hover:bg-[#5A1E16] sm:px-7 sm:py-3.5"
+                            >
+                              <span>{banner.primaryButtonText}</span>
+                              <ArrowRight className="h-4 w-4" />
+                            </Link>
+                          )}
+
+                          {hasSecondaryBtn && (
+                            <Link
+                              to={banner.secondaryButtonLink}
+                              className="inline-flex items-center gap-2 rounded-xl border border-[#FAF6F0]/45 bg-[#1F201F]/45 px-5 py-3 text-xs font-semibold tracking-[0.16em] text-[#FAF6F0] uppercase transition duration-300 hover:bg-[#FAF6F0] hover:text-[#1F201F] sm:px-6 sm:py-3.5"
+                            >
+                              <span>{banner.secondaryButtonText}</span>
+                            </Link>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </SwiperSlide>
+              );
+            })}
+          </Swiper>
+
+          {activePageBanners.length > 1 && (
+            <>
+              <div className="absolute right-4 bottom-5 z-20 flex items-center gap-2 sm:right-10 sm:bottom-8 sm:gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => shopBannerSwiperRef.current?.slidePrev()}
+                  aria-label="Previous banner"
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#FAF6F0]/35 bg-[#1F201F]/75 text-[#FAF6F0] transition hover:border-[#FAF6F0] hover:bg-[#72271D] sm:h-11 sm:w-11"
+                >
+                  <ChevronLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => shopBannerSwiperRef.current?.slideNext()}
+                  aria-label="Next banner"
+                  className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-full border border-[#FAF6F0]/35 bg-[#1F201F]/75 text-[#FAF6F0] transition hover:border-[#FAF6F0] hover:bg-[#72271D] sm:h-11 sm:w-11"
+                >
+                  <ChevronRight className="h-4 w-4 sm:h-5 sm:w-5" />
+                </button>
+              </div>
+
+              <div className="absolute bottom-7 left-4 z-20 flex items-center gap-2 sm:bottom-9 sm:left-10 sm:gap-2.5">
+                {activePageBanners.map((b, idx) => (
+                  <button
+                    key={b._id}
+                    type="button"
+                    onClick={() =>
+                      shopBannerSwiperRef.current?.slideToLoop(idx)
+                    }
+                    aria-label={`Go to banner ${idx + 1}`}
+                    className="relative h-1.5 w-9 cursor-pointer overflow-hidden rounded-full bg-[#FAF6F0]/25 sm:w-12"
+                  >
+                    {idx === currentBannerSlide && (
+                      <span
+                        key={currentBannerSlide}
+                        className="animate-hero-progress absolute inset-y-0 left-0 rounded-full bg-[#FAF6F0]"
+                      />
+                    )}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
+        </section>
+      ) : (
+        /* Default Fallback Editorial Header (Renders when no admin banner exists for this slot) */
+        <section className="border-b border-[#B4AB99]/35 bg-[#F3EDE4] py-8 sm:py-12">
+          <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <nav
+                aria-label="Breadcrumb"
+                className="flex items-center gap-2 text-[11px] font-medium text-[#626560]"
+              >
+                <Link to="/" className="transition hover:text-[#72271D]">
+                  Home
+                </Link>
+                <span>/</span>
+                <Link to="/shop" className="transition hover:text-[#72271D]">
+                  Shop
+                </Link>
+                {matchedMainCat && (
+                  <>
+                    <span>/</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateFilters({
+                          category: matchedMainCat.slug,
+                          subCategory: "",
+                        })
+                      }
+                      className="cursor-pointer font-semibold text-[#72271D] transition hover:underline"
+                    >
+                      {matchedMainCat.name}
+                    </button>
+                  </>
+                )}
+                {matchedSubCat && (
+                  <>
+                    <span>/</span>
+                    <span className="font-semibold text-[#1F201F]">
+                      {matchedSubCat.name}
+                    </span>
+                  </>
+                )}
+              </nav>
+
+              <span className="text-[11px] font-semibold tracking-[0.18em] text-[#1F201F] uppercase">
+                {initialLoading
+                  ? "Loading..."
+                  : `${totalItems} ${totalItems === 1 ? "Piece" : "Pieces"}`}
+              </span>
+            </div>
+
+            <h1 className="mt-2.5 font-serif text-3xl font-bold text-[#1F201F] sm:text-5xl">
+              {defaultHeaderTitle}
+            </h1>
+            <p className="mt-2 max-w-2xl text-xs leading-relaxed text-[#626560] sm:text-sm">
+              {defaultHeaderSubtitle}
+            </p>
+          </div>
+        </section>
+      )}
+
+      {/* Main Catalog Workspace */}
+      <section className="mx-auto max-w-[1320px] px-3 py-6 sm:px-6 sm:py-10 lg:px-8">
+        {/* Compact Breadcrumb + Piece Count Bar when Admin Banner is Active */}
+        {!bannersLoading && activePageBanners.length > 0 && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#626560]">
+            <nav aria-label="Breadcrumb" className="flex items-center gap-2">
               <Link to="/" className="transition hover:text-[#72271D]">
                 Home
               </Link>
               <span>/</span>
-              <span className="font-semibold text-[#1F201F]">Shop</span>
+              <Link to="/shop" className="transition hover:text-[#72271D]">
+                Shop
+              </Link>
               {matchedMainCat && (
                 <>
                   <span>/</span>
-                  <span className="text-[#72271D]">{matchedMainCat.name}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateFilters({
+                        category: matchedMainCat.slug,
+                        subCategory: "",
+                      })
+                    }
+                    className="cursor-pointer font-semibold text-[#72271D] hover:underline"
+                  >
+                    {matchedMainCat.name}
+                  </button>
                 </>
               )}
               {matchedSubCat && (
@@ -1095,123 +1428,62 @@ const Shop = ({ onAddToCart }) => {
               )}
             </nav>
 
-            <span className="text-[11px] font-semibold tracking-[0.18em] text-[#1F201F] uppercase">
+            <span className="font-semibold tracking-[0.18em] text-[#1F201F] uppercase">
               {initialLoading
                 ? "Loading..."
                 : `${totalItems} ${totalItems === 1 ? "Piece" : "Pieces"}`}
             </span>
           </div>
+        )}
 
-          <h1 className="mt-2.5 font-serif text-3xl font-bold text-[#1F201F] sm:text-5xl">
-            {bannerTitle}
-          </h1>
-          <p className="mt-2 max-w-2xl text-xs leading-relaxed text-[#626560] sm:text-sm">
-            {bannerSubtitle}
-          </p>
-        </div>
-      </section>
-
-      {/* Main Catalog Workspace */}
-      <section className="mx-auto max-w-[1320px] px-3 py-6 sm:px-6 sm:py-10 lg:px-8">
-        {/* Department Pills */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-2.5">
-          <button
-            type="button"
-            onClick={() => updateFilters({ category: "", subCategory: "" })}
-            className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
-              !activeCategory && !activeSubCategory
-                ? "bg-[#72271D] text-[#FAF6F0]"
-                : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
-            }`}
-          >
-            All Collections
-          </button>
-
-          {categoryTree.map((dept) => {
-            const isSelected =
-              matchedMainCat && String(matchedMainCat._id) === String(dept._id);
-            return (
-              <button
-                key={dept._id}
-                type="button"
-                onClick={() =>
-                  updateFilters({
-                    category: isSelected ? "" : dept.slug,
-                    subCategory: "",
-                  })
-                }
-                className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
-                  isSelected
-                    ? "bg-[#72271D] text-[#FAF6F0]"
-                    : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
-                }`}
-              >
-                {dept.name}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* Subcategory Pills */}
-        {matchedMainCat &&
-          (matchedMainCat.headings.length > 0 ||
-            matchedMainCat.directLinks.length > 0) && (
-            <div className="mt-2 flex flex-wrap items-center gap-1.5 border-t border-[#B4AB99]/25 pt-3">
-              {matchedMainCat.headings.map((h) =>
-                h.items.map((sub) => {
-                  const active =
-                    matchedSubCat &&
-                    String(matchedSubCat._id) === String(sub._id);
-                  return (
-                    <button
-                      key={sub._id}
-                      type="button"
-                      onClick={() =>
-                        updateFilters({
-                          category: matchedMainCat.slug,
-                          subCategory: active ? "" : sub.slug,
-                        })
-                      }
-                      className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition ${
-                        active
-                          ? "bg-[#1F201F] text-[#FAF6F0]"
-                          : "bg-[#F3EDE4]/80 text-[#1F201F] hover:bg-[#F3EDE4] hover:text-[#72271D]"
-                      }`}
-                    >
-                      {sub.name}
-                    </button>
-                  );
+        {/* Dynamic Collection Subcategory Bar (Excludes redundant "Shop All" links) */}
+        {matchedMainCat && collectionSubCategories.length > 0 && (
+          <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
+            <button
+              type="button"
+              onClick={() =>
+                updateFilters({
+                  category: matchedMainCat.slug,
+                  subCategory: "",
                 })
-              )}
+              }
+              className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
+                !activeSubCategory
+                  ? "bg-[#72271D] text-[#FAF6F0]"
+                  : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+              }`}
+            >
+              All {matchedMainCat.name}
+            </button>
 
-              {matchedMainCat.directLinks.map((sub) => {
-                const active =
-                  matchedSubCat && String(matchedSubCat._id) === String(sub._id);
-                return (
-                  <button
-                    key={sub._id}
-                    type="button"
-                    onClick={() =>
-                      updateFilters({
-                        category: matchedMainCat.slug,
-                        subCategory: active ? "" : sub.slug,
-                      })
-                    }
-                    className={`cursor-pointer rounded-full px-3 py-1 text-xs font-medium transition ${
-                      active
-                        ? "bg-[#1F201F] text-[#FAF6F0]"
-                        : "bg-[#F3EDE4]/80 text-[#1F201F] hover:bg-[#F3EDE4] hover:text-[#72271D]"
-                    }`}
-                  >
-                    {sub.name}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+            {collectionSubCategories.map((sub) => {
+              const isSubActive =
+                matchedSubCat && String(matchedSubCat._id) === String(sub._id);
+              return (
+                <button
+                  key={sub._id}
+                  type="button"
+                  onClick={() =>
+                    updateFilters({
+                      category: matchedMainCat.slug,
+                      subCategory: isSubActive ? "" : sub.slug,
+                    })
+                  }
+                  className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
+                    isSubActive
+                      ? "bg-[#72271D] text-[#FAF6F0]"
+                      : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+                  }`}
+                >
+                  {sub.name}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
         {/* Unified Control Bar */}
-        <div className="mt-5 flex flex-col justify-between gap-3 border-y border-[#B4AB99]/35 py-3.5 sm:flex-row sm:items-center">
+        <div className="flex flex-col justify-between gap-3 border-y border-[#B4AB99]/35 py-3.5 sm:flex-row sm:items-center">
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
@@ -1251,7 +1523,7 @@ const Shop = ({ onAddToCart }) => {
             {activeChips.length > 0 && (
               <button
                 type="button"
-                onClick={clearAllFilters}
+                onClick={clearAttributeFilters}
                 className="inline-flex cursor-pointer items-center gap-1 px-1.5 py-1 text-[11px] font-semibold text-[#72271D] hover:underline"
               >
                 <RotateCcw className="h-3 w-3" />
@@ -1358,7 +1630,7 @@ const Shop = ({ onAddToCart }) => {
               </p>
               <button
                 type="button"
-                onClick={clearAllFilters}
+                onClick={clearAttributeFilters}
                 className="mt-6 inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#72271D] px-6 py-3 text-xs font-semibold text-[#FAF6F0] uppercase transition hover:bg-[#5A1E16]"
               >
                 <RotateCcw className="h-3.5 w-3.5" />
@@ -1501,7 +1773,6 @@ const Shop = ({ onAddToCart }) => {
                       </span>
                     </button>
 
-                    {/* Smooth CSS Grid Expand/Collapse */}
                     <div
                       className={`grid transition-[grid-template-rows,opacity] duration-300 ease-out ${
                         isOpen
@@ -1785,7 +2056,7 @@ const Shop = ({ onAddToCart }) => {
             {activeChips.length > 0 && (
               <button
                 type="button"
-                onClick={clearAllFilters}
+                onClick={clearAttributeFilters}
                 className="flex-1 cursor-pointer rounded-xl border border-[#1F201F]/40 bg-transparent py-3 text-xs font-semibold text-[#1F201F] transition hover:border-[#1F201F] hover:bg-[#FAF6F0]/60"
               >
                 Reset
