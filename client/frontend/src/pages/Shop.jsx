@@ -552,9 +552,40 @@ const Shop = ({ onAddToCart }) => {
   const [allCatalogProducts, setAllCatalogProducts] = useState([]);
   const [initialLoading, setInitialLoading] = useState(true);
 
-  // Mobile grid (1 or 2, default 2) & Desktop grid (2, 3, or 4, default 4)
-  const [mobileCols, setMobileCols] = useState(2);
-  const [desktopCols, setDesktopCols] = useState(4);
+  // Persisted Mobile Grid (1 or 2, default 2) & Desktop Grid (2, 3, or 4, default 4)
+  const [mobileCols, setMobileCols] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem("maison_shop_mobile_cols"));
+      return saved === 1 || saved === 2 ? saved : 2;
+    } catch {
+      return 2;
+    }
+  });
+
+  const [desktopCols, setDesktopCols] = useState(() => {
+    try {
+      const saved = Number(localStorage.getItem("maison_shop_desktop_cols"));
+      return [2, 3, 4].includes(saved) ? saved : 4;
+    } catch {
+      return 4;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("maison_shop_mobile_cols", String(mobileCols));
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, [mobileCols]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("maison_shop_desktop_cols", String(desktopCols));
+    } catch {
+      // Ignore storage errors in restricted environments
+    }
+  }, [desktopCols]);
 
   // Manual 50-item batch count
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);

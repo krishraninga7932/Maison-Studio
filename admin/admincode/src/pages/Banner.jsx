@@ -121,8 +121,8 @@ const Banners = () => {
     if (formError) formRef.current?.scrollTo({ top: 0, behavior: "smooth" });
   }, [formError]);
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (showLoader = true) => {
+    if (showLoader) setLoading(true);
     setError("");
     try {
       const [bannersRes, categoriesRes, configRes] = await Promise.all([
@@ -146,7 +146,7 @@ const Banners = () => {
       console.error("Fetch banners error:", err);
       setError("Unable to load banners. Please refresh the page or try again.");
     } finally {
-      setLoading(false);
+      if (showLoader) setLoading(false);
     }
   };
 
@@ -360,7 +360,7 @@ const Banners = () => {
       }
 
       closeModal();
-      fetchData();
+      fetchData(false);
     } catch (err) {
       console.error("Save banner error:", err);
       setFormError(
@@ -409,17 +409,21 @@ const Banners = () => {
     if (!deleteTarget) return;
     setDeleting(true);
     try {
-      await axios.delete(
-        `http://localhost:5000/api/banners/${deleteTarget._id}`,
-        { withCredentials: true }
-      );
+      const deletedId = deleteTarget._id;
+      const deletedTitle = deleteTarget.title;
+
+      await axios.delete(`http://localhost:5000/api/banners/${deletedId}`, {
+        withCredentials: true,
+      });
+
+      setBanners((prev) => prev.filter((b) => b._id !== deletedId));
+
       setToast({
         type: "success",
         title: "Banner Deleted",
-        message: `"${deleteTarget.title}" has been removed.`,
+        message: `"${deletedTitle}" has been removed.`,
       });
       setDeleteTarget(null);
-      fetchData();
     } catch (err) {
       console.error("Delete banner error:", err);
       setToast({

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
   Plus,
@@ -10,12 +10,22 @@ import {
   Sparkles,
   Star,
   Flame,
+  ChevronDown,
+  Check,
+  Layers,
 } from "lucide-react";
 import Loader from "../components/common/Loader";
 import Modal from "../components/common/Modal";
 import Toast from "../components/common/Toast";
 import ConfirmModal from "../components/common/ConfirmModal";
 import ProductForm from "../components/products/ProductForm";
+
+const getRefId = (val) => {
+  if (!val) return "";
+  return typeof val === "object" ? String(val._id) : String(val);
+};
+
+const isShopAllLabel = (name = "") => /^shop\s*all\b/i.test(name.trim());
 
 const getVariantGallery = (variant) => {
   if (!variant) return [];
@@ -46,6 +56,8 @@ const Products = () => {
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("");
   const [selectedSection, setSelectedSection] = useState("all");
+  const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
+  const categoryMenuRef = useRef(null);
 
   // Add / Edit Modal States
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -79,6 +91,101 @@ const Products = () => {
   useEffect(() => {
     fetchProducts(true);
   }, []);
+
+  // Close custom category dropdown on outside click or Escape
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (
+        categoryMenuRef.current &&
+        !categoryMenuRef.current.contains(e.target)
+      ) {
+        setCategoryMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape") setCategoryMenuOpen(false);
+    };
+
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
+
+  // Group Main Categories -> Subcategories cleanly (Zero "Shop All", Zero Headings)
+  const groupedCategoryTree = useMemo(() => {
+    const mains = categories
+      .filter(
+        (c) =>
+          !getRefId(c.parentCategory) &&
+          c.categoryType !== "heading" &&
+          !isShopAllLabel(c.name)
+      )
+      .sort((a, b) => {
+        const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+        if (orderDiff !== 0) return orderDiff;
+        return (a.name || "").localeCompare(b.name || "");
+      });
+
+    return mains.map((main) => {
+      const mainId = String(main._id);
+      const seenSubIds = new Set();
+
+      const subs = categories
+        .filter((c) => {
+          if (getRefId(c.parentCategory) !== mainId) return false;
+          if (c.categoryType === "heading") return false;
+          if (isShopAllLabel(c.name)) return false;
+          const id = String(c._id);
+          if (seenSubIds.has(id)) return false;
+          seenSubIds.add(id);
+          return true;
+        })
+        .sort((a, b) => {
+          const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+          if (orderDiff !== 0) return orderDiff;
+          return (a.name || "").localeCompare(b.name || "");
+        });
+
+      const mainProductCount = products.filter(
+        (p) => getRefId(p.category) === mainId
+      ).length;
+
+      return {
+        ...main,
+        productCount: mainProductCount,
+        subCategories: subs.map((sub) => ({
+          ...sub,
+          productCount: products.filter(
+            (p) => getRefId(p.subCategory) === String(sub._id)
+          ).length,
+        })),
+      };
+    });
+  }, [categories, products]);
+
+  // Resolve currently selected main/subcategory info for clean trigger badge
+  const selectedCategoryInfo = useMemo(() => {
+    if (!selectedCategory) return null;
+    for (const main of groupedCategoryTree) {
+      if (String(main._id) === selectedCategory) {
+        return { isMain: true, mainName: main.name, label: main.name };
+      }
+      const matchedSub = main.subCategories.find(
+        (sub) => String(sub._id) === selectedCategory
+      );
+      if (matchedSub) {
+        return {
+          isMain: false,
+          mainName: main.name,
+          label: matchedSub.name,
+        };
+      }
+    }
+    return null;
+  }, [groupedCategoryTree, selectedCategory]);
 
   const preloadProductVariants = (item) => {
     if (!item?.variants?.length) return;
@@ -234,8 +341,8 @@ const Products = () => {
 
     const matchCategory =
       selectedCategory === "" ||
-      item.category?._id === selectedCategory ||
-      item.subCategory?._id === selectedCategory;
+      getRefId(item.category) === selectedCategory ||
+      getRefId(item.subCategory) === selectedCategory;
 
     const matchSection =
       selectedSection === "all" ||
@@ -287,10 +394,10 @@ const Products = () => {
         </div>
       )}
 
-      {/* Search, Category & Storefront Section Filter Bar */}
+      {/* Search, Grouped Category & Storefront Section Filter Bar */}
       <section className="space-y-3 rounded-2xl border border-[#B4AB99]/45 bg-white p-4">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div className="flex flex-1 flex-col gap-3 sm:flex-row">
+          <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
             <div className="relative w-full sm:max-w-xs">
               <Search className="pointer-events-none absolute top-1/2 left-3.5 h-4 w-4 -translate-y-1/2 text-[#626560]" />
               <input
@@ -302,20 +409,187 @@ const Products = () => {
               />
             </div>
 
-            <select
-              value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value)}
-              className="w-full rounded-xl border border-[#B4AB99]/60 bg-[#FAF6F0]/60 px-3.5 py-2.5 text-xs font-medium text-[#1F201F] outline-none transition focus:border-[#72271D] focus:bg-white sm:w-48"
-            >
-              <option value="">All Categories</option>
-              {categories
-                .filter((cat) => cat.categoryType !== "heading")
-                .map((cat) => (
-                  <option key={cat._id} value={cat._id}>
-                    {cat.name}
-                  </option>
-                ))}
-            </select>
+            {/* Custom Grouped Category & Subcategory Filter Popover */}
+            <div ref={categoryMenuRef} className="relative w-full sm:w-64">
+              <button
+                type="button"
+                onClick={() => setCategoryMenuOpen((prev) => !prev)}
+                className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition ${
+                  categoryMenuOpen || selectedCategory
+                    ? "border-[#72271D] bg-white text-[#1F201F]"
+                    : "border-[#B4AB99]/60 bg-[#FAF6F0]/60 text-[#1F201F] hover:border-[#72271D]"
+                }`}
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <Layers className="h-3.5 w-3.5 shrink-0 text-[#72271D]" />
+                  {selectedCategoryInfo ? (
+                    selectedCategoryInfo.isMain ? (
+                      <span className="truncate font-semibold text-[#1F201F]">
+                        {selectedCategoryInfo.label}
+                      </span>
+                    ) : (
+                      <div className="flex min-w-0 items-center gap-1.5">
+                        <span className="shrink-0 rounded-md bg-[#F3EDE4] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#72271D]">
+                          {selectedCategoryInfo.mainName}
+                        </span>
+                        <span className="truncate text-[#1F201F]">
+                          {selectedCategoryInfo.label}
+                        </span>
+                      </div>
+                    )
+                  ) : (
+                    <span className="truncate text-[#626560]">
+                      All Categories
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center gap-1">
+                  {selectedCategory && (
+                    <span
+                      role="button"
+                      tabIndex={0}
+                      aria-label="Clear category filter"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedCategory("");
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.stopPropagation();
+                          setSelectedCategory("");
+                        }
+                      }}
+                      className="rounded-full p-0.5 text-[#626560] transition hover:bg-[#F3EDE4] hover:text-[#72271D]"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </span>
+                  )}
+                  <ChevronDown
+                    className={`h-4 w-4 text-[#626560] transition-transform duration-200 ${
+                      categoryMenuOpen ? "rotate-180 text-[#72271D]" : ""
+                    }`}
+                  />
+                </div>
+              </button>
+
+              {/* Grouped Popover Panel */}
+              {categoryMenuOpen && (
+                <div className="absolute top-full left-0 z-30 mt-2 w-full min-w-[290px] overflow-hidden rounded-2xl border border-[#B4AB99]/60 bg-[#FAF6F0] shadow-[0_18px_48px_rgba(31,32,31,0.14)] sm:w-[360px]">
+                  <div className="max-h-[380px] space-y-2.5 overflow-y-auto p-3">
+                    {/* All Categories Option */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedCategory("");
+                        setCategoryMenuOpen(false);
+                      }}
+                      className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition ${
+                        selectedCategory === ""
+                          ? "bg-[#1F201F] text-[#FAF6F0]"
+                          : "bg-white text-[#1F201F] hover:bg-[#F3EDE4]"
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        {selectedCategory === "" && (
+                          <Check className="h-3.5 w-3.5" />
+                        )}
+                        <span>All Categories</span>
+                      </span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                          selectedCategory === ""
+                            ? "bg-white/15 text-[#FAF6F0]"
+                            : "bg-[#F3EDE4] text-[#626560]"
+                        }`}
+                      >
+                        {products.length}
+                      </span>
+                    </button>
+
+                    {/* Main Categories + Nested Subcategory Chips */}
+                    {groupedCategoryTree.map((main) => {
+                      const mainId = String(main._id);
+                      const isMainActive = selectedCategory === mainId;
+
+                      return (
+                        <div
+                          key={mainId}
+                          className="rounded-xl border border-[#B4AB99]/40 bg-white p-2.5"
+                        >
+                          {/* Main Category Header Button */}
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedCategory(mainId);
+                              setCategoryMenuOpen(false);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
+                              isMainActive
+                                ? "bg-[#72271D] text-[#FAF6F0]"
+                                : "bg-[#F3EDE4]/75 text-[#1F201F] hover:bg-[#F3EDE4]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em]">
+                              {isMainActive && (
+                                <Check className="h-3 w-3 shrink-0" />
+                              )}
+                              <span>{main.name}</span>
+                            </span>
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                                isMainActive
+                                  ? "bg-white/20 text-[#FAF6F0]"
+                                  : "bg-white text-[#626560]"
+                              }`}
+                            >
+                              {main.productCount}
+                            </span>
+                          </button>
+
+                          {/* Subcategories Pill Grid */}
+                          {main.subCategories.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5 px-0.5">
+                              {main.subCategories.map((sub) => {
+                                const subId = String(sub._id);
+                                const isSubActive = selectedCategory === subId;
+
+                                return (
+                                  <button
+                                    key={subId}
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedCategory(subId);
+                                      setCategoryMenuOpen(false);
+                                    }}
+                                    className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                                      isSubActive
+                                        ? "border-[#1F201F] bg-[#1F201F] font-semibold text-[#FAF6F0]"
+                                        : "border-[#B4AB99]/50 bg-[#FAF6F0]/70 text-[#1F201F] hover:border-[#72271D] hover:text-[#72271D]"
+                                    }`}
+                                  >
+                                    <span>{sub.name}</span>
+                                    <span
+                                      className={`text-[10px] ${
+                                        isSubActive
+                                          ? "text-[#FAF6F0]/75"
+                                          : "text-[#626560]"
+                                      }`}
+                                    >
+                                      {sub.productCount}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           <p className="text-xs font-medium text-[#626560]">

@@ -25,6 +25,15 @@ const uploadBannerToCloudinary = (file) => {
   });
 };
 
+const cleanupCloudinaryImage = async (publicId) => {
+  if (!publicId) return;
+  try {
+    await cloudinary.uploader.destroy(publicId);
+  } catch (cloudErr) {
+    console.error("Cloudinary banner cleanup skipped:", cloudErr.message);
+  }
+};
+
 const resolveCategoryId = async (idOrSlug) => {
   if (!idOrSlug) return null;
   if (mongoose.Types.ObjectId.isValid(idOrSlug)) {
@@ -58,13 +67,6 @@ const createBanner = async (req, res) => {
       });
     }
 
-    if (!req.file) {
-      return res.status(400).json({
-        success: false,
-        message: "Please select a banner image to upload",
-      });
-    }
-
     const cleanPlacement = placement || "home_hero";
     let targetCategory = null;
 
@@ -85,7 +87,11 @@ const createBanner = async (req, res) => {
       targetCategory = catDoc._id;
     }
 
-    const uploadedImage = await uploadBannerToCloudinary(req.file);
+    // Image is optional — defaults to empty so storefront uses solid #1F201F background
+    let uploadedImage = { url: "", publicId: "" };
+    if (req.file) {
+      uploadedImage = await uploadBannerToCloudinary(req.file);
+    }
 
     const banner = await Banner.create({
       title: title.trim(),
@@ -177,6 +183,7 @@ const updateBanner = async (req, res) => {
       secondaryButtonText,
       secondaryButtonLink,
       isActive,
+      removeImage,
     } = req.body;
 
     const banner = await Banner.findById(id);
@@ -188,8 +195,12 @@ const updateBanner = async (req, res) => {
     }
 
     if (req.file) {
+      await cleanupCloudinaryImage(banner.image?.publicId);
       const uploadedImage = await uploadBannerToCloudinary(req.file);
       banner.image = uploadedImage;
+    } else if (toBool(removeImage, false)) {
+      await cleanupCloudinaryImage(banner.image?.publicId);
+      banner.image = { url: "", publicId: "" };
     }
 
     const nextPlacement = placement !== undefined ? placement : banner.placement;
@@ -261,14 +272,7 @@ const deleteBanner = async (req, res) => {
       });
     }
 
-    if (banner.image?.publicId) {
-      try {
-        await cloudinary.uploader.destroy(banner.image.publicId);
-      } catch (cloudErr) {
-        console.error("Cloudinary banner cleanup skipped:", cloudErr.message);
-      }
-    }
-
+    await cleanupCloudinaryImage(banner.image?.publicId);
     await Banner.findByIdAndDelete(id);
 
     return res.status(200).json({
