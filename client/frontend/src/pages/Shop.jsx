@@ -91,6 +91,8 @@ const getRefId = (val) => {
   return typeof val === "object" ? String(val._id) : String(val);
 };
 
+const isShopAllName = (name = "") => /^shop\s*all\b/i.test(name.trim());
+
 const parseCsvParam = (raw) =>
   raw
     ? raw
@@ -544,6 +546,7 @@ const Shop = ({ onAddToCart }) => {
   // Banner & Catalog States
   const [allBanners, setAllBanners] = useState([]);
   const [bannersLoading, setBannersLoading] = useState(true);
+  const [metadataLoaded, setMetadataLoaded] = useState(false);
   const [currentBannerSlide, setCurrentBannerSlide] = useState(0);
   const shopBannerSwiperRef = useRef(null);
 
@@ -575,7 +578,7 @@ const Shop = ({ onAddToCart }) => {
     try {
       localStorage.setItem("maison_shop_mobile_cols", String(mobileCols));
     } catch {
-      // Ignore storage errors in restricted environments
+      // Ignore storage errors
     }
   }, [mobileCols]);
 
@@ -583,7 +586,7 @@ const Shop = ({ onAddToCart }) => {
     try {
       localStorage.setItem("maison_shop_desktop_cols", String(desktopCols));
     } catch {
-      // Ignore storage errors in restricted environments
+      // Ignore storage errors
     }
   }, [desktopCols]);
 
@@ -755,6 +758,7 @@ const Shop = ({ onAddToCart }) => {
       } finally {
         if (!ignore) {
           setBannersLoading(false);
+          setMetadataLoaded(true);
         }
       }
     };
@@ -776,14 +780,23 @@ const Shop = ({ onAddToCart }) => {
 
       const headings = children
         .filter((c) => c.categoryType === "heading")
-        .map((h) => ({
-          ...h,
-          items: children.filter(
+        .map((h) => {
+          const allItems = children.filter(
             (sub) =>
               sub.categoryType !== "heading" &&
               getRefId(sub.headingCategory) === String(h._id)
-          ),
-        }));
+          );
+          const shopAllEntry =
+            allItems.find((sub) => isShopAllName(sub.name)) || null;
+          const realItems = allItems.filter((sub) => !isShopAllName(sub.name));
+
+          return {
+            ...h,
+            items: allItems,
+            realItems,
+            shopAllEntry,
+          };
+        });
 
       const directLinks = children.filter(
         (c) => c.categoryType !== "heading" && !getRefId(c.headingCategory)
@@ -792,16 +805,6 @@ const Shop = ({ onAddToCart }) => {
       return { ...main, headings, directLinks };
     });
   }, [categories]);
-
-  const matchedMainCat = useMemo(() => {
-    if (!activeCategory) return null;
-    return (
-      categoryTree.find(
-        (c) =>
-          c.slug === activeCategory || String(c._id) === String(activeCategory)
-      ) || null
-    );
-  }, [categoryTree, activeCategory]);
 
   const matchedSubCat = useMemo(() => {
     if (!activeSubCategory) return null;
@@ -814,6 +817,47 @@ const Shop = ({ onAddToCart }) => {
     );
   }, [categories, activeSubCategory]);
 
+  const matchedMainCat = useMemo(() => {
+    if (activeCategory) {
+      return (
+        categoryTree.find(
+          (c) =>
+            c.slug === activeCategory ||
+            String(c._id) === String(activeCategory)
+        ) || null
+      );
+    }
+    if (matchedSubCat?.parentCategory) {
+      const parentId = getRefId(matchedSubCat.parentCategory);
+      return categoryTree.find((c) => String(c._id) === parentId) || null;
+    }
+    return null;
+  }, [categoryTree, activeCategory, matchedSubCat]);
+
+  // Detect if the active subCategory is a heading's "Shop All" link (e.g. Baby Girl -> Shop All)
+  const isShopAllSubCat = useMemo(
+    () => Boolean(matchedSubCat && isShopAllName(matchedSubCat.name)),
+    [matchedSubCat]
+  );
+
+  // Find which heading group (e.g. BABY GIRL / BABY BOY / BABY & KIDS HOME) the active subCategory belongs to
+  const activeHeading = useMemo(() => {
+    if (!matchedSubCat || !matchedMainCat) return null;
+    const headingId = getRefId(matchedSubCat.headingCategory);
+    if (!headingId) return null;
+    return (
+      matchedMainCat.headings.find((h) => String(h._id) === headingId) || null
+    );
+  }, [matchedSubCat, matchedMainCat]);
+
+  // All subcategory IDs under that heading when user clicks its "Shop All" link
+  const shopAllHeadingSubIds = useMemo(() => {
+    if (!isShopAllSubCat || !activeHeading) return [];
+    return activeHeading.items.map((sub) => String(sub._id));
+  }, [isShopAllSubCat, activeHeading]);
+
+  const shopAllHeadingSubIdsKey = shopAllHeadingSubIds.join(",");
+
   // Match Admin banners by exact placement & category (supports both Image & Solid #1F201F BG banners)
   const activePageBanners = useMemo(() => {
     const activeOnly = allBanners.filter(
@@ -823,7 +867,7 @@ const Shop = ({ onAddToCart }) => {
     );
     if (activeOnly.length === 0) return [];
 
-    // 1. Subcategory-specific banner first (if admin created one for this subcategory)
+    // 1. Subcategory-specific banner first
     if (matchedSubCat) {
       const subId = String(matchedSubCat._id);
       const subBanners = activeOnly.filter(
@@ -832,7 +876,16 @@ const Shop = ({ onAddToCart }) => {
       if (subBanners.length > 0) return subBanners;
     }
 
-    // 2. Main Category banners (e.g. Men: 2 banners, Women: 3 banners)
+    // 2. Heading-specific banner if viewing a heading's Shop All
+    if (isShopAllSubCat && activeHeading) {
+      const headId = String(activeHeading._id);
+      const headBanners = activeOnly.filter(
+        (b) => b.placement === "category" && getRefId(b.category) === headId
+      );
+      if (headBanners.length > 0) return headBanners;
+    }
+
+    // 3. Main Category banners (e.g. Men: 2 banners, Women: 3 banners)
     if (matchedMainCat) {
       const mainId = String(matchedMainCat._id);
       return activeOnly.filter(
@@ -840,7 +893,7 @@ const Shop = ({ onAddToCart }) => {
       );
     }
 
-    // 3. Dedicated curated pages
+    // 4. Dedicated curated pages
     if (isNewArrival) {
       return activeOnly.filter((b) => b.placement === "new_arrivals");
     }
@@ -851,12 +904,14 @@ const Shop = ({ onAddToCart }) => {
       return activeOnly.filter((b) => b.placement === "on_sale");
     }
 
-    // 4. Shop All page
+    // 5. Shop All page
     return activeOnly.filter((b) => b.placement === "shop_all");
   }, [
     allBanners,
     matchedMainCat,
     matchedSubCat,
+    isShopAllSubCat,
+    activeHeading,
     isNewArrival,
     isBestSeller,
     isOnSale,
@@ -866,23 +921,57 @@ const Shop = ({ onAddToCart }) => {
     setCurrentBannerSlide(0);
   }, [activeCategory, activeSubCategory, activePageBanners.length]);
 
-  // Flat list of subcategories for active collection (excludes redundant "Shop All" links)
+  // Subcategory strip:
+  // - If viewing inside a heading (e.g. Baby Girl -> Shop All or Baby Girl -> Pajamas): show that section's own subcategories cleanly
+  // - Otherwise (e.g. /shop?category=kids): show all real subcategories of the collection (disambiguating duplicate names like "Pajamas · Baby Girl")
   const collectionSubCategories = useMemo(() => {
     if (!matchedMainCat) return [];
-    const fromHeadings = matchedMainCat.headings.flatMap((h) => h.items || []);
-    const combined = [...fromHeadings, ...(matchedMainCat.directLinks || [])];
+
+    if (activeHeading) {
+      return activeHeading.realItems.map((sub) => ({
+        ...sub,
+        displayLabel: sub.name,
+      }));
+    }
+
+    const fromHeadings = matchedMainCat.headings.flatMap((h) =>
+      h.realItems.map((sub) => ({
+        ...sub,
+        headingName: h.name,
+      }))
+    );
+    const directReal = (matchedMainCat.directLinks || [])
+      .filter((sub) => !isShopAllName(sub.name))
+      .map((sub) => ({ ...sub, headingName: "" }));
+
+    const combined = [...fromHeadings, ...directReal];
+
+    // Count duplicate names across headings so "Pajamas" under Baby Girl & Baby Boy stay distinct
+    const nameCounts = combined.reduce((acc, sub) => {
+      const key = (sub.name || "").trim().toLowerCase();
+      acc[key] = (acc[key] || 0) + 1;
+      return acc;
+    }, {});
 
     const seenIds = new Set();
-    return combined.filter((sub) => {
-      const id = String(sub._id);
-      if (seenIds.has(id)) return false;
-      seenIds.add(id);
-
-      const cleanName = (sub.name || "").trim().toLowerCase();
-      if (/^shop\s*all\b/i.test(cleanName)) return false;
-      return true;
-    });
-  }, [matchedMainCat]);
+    return combined
+      .filter((sub) => {
+        const id = String(sub._id);
+        if (seenIds.has(id)) return false;
+        seenIds.add(id);
+        return true;
+      })
+      .map((sub) => {
+        const key = (sub.name || "").trim().toLowerCase();
+        const isDuplicate = nameCounts[key] > 1 && sub.headingName;
+        return {
+          ...sub,
+          displayLabel: isDuplicate
+            ? `${sub.name} · ${sub.headingName}`
+            : sub.name,
+        };
+      });
+  }, [matchedMainCat, activeHeading]);
 
   // Dynamic colors, sizes, and catalog min/max bounds strictly from backend products
   const { availableColors, availableSizes, priceBounds } = useMemo(() => {
@@ -941,14 +1030,23 @@ const Shop = ({ onAddToCart }) => {
   };
 
   // Fetch & multi-filter garments silently
+  // When clicking a section's "Shop All" link, fetches ALL sibling subcategories under that heading!
   useEffect(() => {
+    if (activeSubCategory && !metadataLoaded) return;
+
     let cancelled = false;
 
     const fetchFilteredProducts = async () => {
       try {
         const params = { activeOnly: true };
-        if (activeCategory) params.category = activeCategory;
-        if (activeSubCategory) params.subCategory = activeSubCategory;
+        const effectiveCat = activeCategory || matchedMainCat?.slug || "";
+        if (effectiveCat) params.category = effectiveCat;
+
+        // Only send subCategory directly when it is NOT a heading's "Shop All" link
+        if (activeSubCategory && !isShopAllSubCat) {
+          params.subCategory = activeSubCategory;
+        }
+
         if (isNewArrival) params.newArrival = "true";
         if (isBestSeller) params.bestSeller = "true";
         if (isFeatured) params.featured = "true";
@@ -962,6 +1060,13 @@ const Shop = ({ onAddToCart }) => {
         });
 
         let list = [...(res.data.products || [])];
+
+        // Heading "Shop All" filter: include all products belonging to that heading's subcategories
+        if (isShopAllSubCat && shopAllHeadingSubIds.length > 0) {
+          list = list.filter((prod) =>
+            shopAllHeadingSubIds.includes(getRefId(prod.subCategory))
+          );
+        }
 
         if (activeColors.length > 0) {
           const wantedColors = activeColors.map((c) => c.toLowerCase());
@@ -1012,8 +1117,12 @@ const Shop = ({ onAddToCart }) => {
       cancelled = true;
     };
   }, [
+    metadataLoaded,
     activeCategory,
+    matchedMainCat?.slug,
     activeSubCategory,
+    isShopAllSubCat,
+    shopAllHeadingSubIdsKey,
     isNewArrival,
     isBestSeller,
     isFeatured,
@@ -1046,13 +1155,22 @@ const Shop = ({ onAddToCart }) => {
     return `${mobilePart} sm:grid-cols-2 ${desktopPart}`;
   }, [mobileCols, desktopCols]);
 
+  // Clean display name for active subcategory (shows Heading name like "Baby Girl" when clicking "Shop All")
+  const activeSubDisplayName = useMemo(() => {
+    if (!matchedSubCat) return "";
+    if (isShopAllSubCat) {
+      return activeHeading?.name || "";
+    }
+    return matchedSubCat.name;
+  }, [matchedSubCat, isShopAllSubCat, activeHeading]);
+
   // Default header title & subtitle (used when no admin banner exists for this slot)
   const defaultHeaderTitle = useMemo(() => {
-    if (matchedMainCat && matchedSubCat) {
-      return `${matchedMainCat.name} · ${matchedSubCat.name}`;
+    if (matchedMainCat && activeSubDisplayName) {
+      return `${matchedMainCat.name} · ${activeSubDisplayName}`;
     }
     if (matchedMainCat) return matchedMainCat.name;
-    if (matchedSubCat) return matchedSubCat.name;
+    if (activeSubDisplayName) return activeSubDisplayName;
     if (isNewArrival) return "New Arrivals";
     if (isBestSeller) return "Best Sellers";
     if (isFeatured) return "Featured Edits";
@@ -1061,7 +1179,7 @@ const Shop = ({ onAddToCart }) => {
     return "Maison Studio Edit";
   }, [
     matchedMainCat,
-    matchedSubCat,
+    activeSubDisplayName,
     isNewArrival,
     isBestSeller,
     isFeatured,
@@ -1070,18 +1188,21 @@ const Shop = ({ onAddToCart }) => {
   ]);
 
   const defaultHeaderSubtitle = useMemo(() => {
+    if (isShopAllSubCat && activeHeading?.description) {
+      return activeHeading.description;
+    }
     if (matchedSubCat?.description) return matchedSubCat.description;
     if (matchedMainCat?.description) return matchedMainCat.description;
     return "Small-batch natural weaves drafted in-house with quiet architectural structure.";
-  }, [matchedSubCat, matchedMainCat]);
+  }, [isShopAllSubCat, activeHeading, matchedSubCat, matchedMainCat]);
 
   // Active chips for attribute/subcategory filters
   const activeChips = useMemo(() => {
     const list = [];
-    if (matchedSubCat) {
+    if (activeSubDisplayName) {
       list.push({
         key: "sub",
-        label: matchedSubCat.name,
+        label: activeSubDisplayName,
         onRemove: () => updateFilters({ subCategory: "" }),
       });
     }
@@ -1161,7 +1282,7 @@ const Shop = ({ onAddToCart }) => {
     }
     return list;
   }, [
-    matchedSubCat,
+    activeSubDisplayName,
     isNewArrival,
     isBestSeller,
     isFeatured,
@@ -1187,12 +1308,7 @@ const Shop = ({ onAddToCart }) => {
 
   return (
     <div className="min-h-screen bg-[#FAF6F0] pt-16 text-[#1F201F] sm:pt-20">
-      {/* =====================================================================
-          TOP BANNER AREA:
-          - If Admin banner(s) exist for this placement/category -> Dynamic Hero Slider
-            (Renders uploaded image OR solid #1F201F Maison BG like Home.jsx)
-          - If NO Admin banner exists -> Default #F3EDE4 Editorial Header
-         ===================================================================== */}
+      {/* TOP BANNER AREA */}
       {bannersLoading ? (
         <section className="border-b border-[#B4AB99]/35 bg-[#F3EDE4] py-10 sm:py-14">
           <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
@@ -1360,7 +1476,7 @@ const Shop = ({ onAddToCart }) => {
           )}
         </section>
       ) : (
-        /* Default Fallback Editorial Header (Renders when no admin banner exists for this slot) */
+        /* Default Fallback Editorial Header */
         <section className="border-b border-[#B4AB99]/35 bg-[#F3EDE4] py-8 sm:py-12">
           <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1392,11 +1508,32 @@ const Shop = ({ onAddToCart }) => {
                     </button>
                   </>
                 )}
-                {matchedSubCat && (
+                {activeHeading && !isShopAllSubCat && (
+                  <>
+                    <span>/</span>
+                    {activeHeading.shopAllEntry ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          updateFilters({
+                            category: matchedMainCat.slug,
+                            subCategory: activeHeading.shopAllEntry.slug,
+                          })
+                        }
+                        className="cursor-pointer transition hover:text-[#72271D]"
+                      >
+                        {activeHeading.name}
+                      </button>
+                    ) : (
+                      <span>{activeHeading.name}</span>
+                    )}
+                  </>
+                )}
+                {activeSubDisplayName && (
                   <>
                     <span>/</span>
                     <span className="font-semibold text-[#1F201F]">
-                      {matchedSubCat.name}
+                      {activeSubDisplayName}
                     </span>
                   </>
                 )}
@@ -1449,11 +1586,32 @@ const Shop = ({ onAddToCart }) => {
                   </button>
                 </>
               )}
-              {matchedSubCat && (
+              {activeHeading && !isShopAllSubCat && (
+                <>
+                  <span>/</span>
+                  {activeHeading.shopAllEntry ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateFilters({
+                          category: matchedMainCat.slug,
+                          subCategory: activeHeading.shopAllEntry.slug,
+                        })
+                      }
+                      className="cursor-pointer transition hover:text-[#72271D]"
+                    >
+                      {activeHeading.name}
+                    </button>
+                  ) : (
+                    <span>{activeHeading.name}</span>
+                  )}
+                </>
+              )}
+              {activeSubDisplayName && (
                 <>
                   <span>/</span>
                   <span className="font-semibold text-[#1F201F]">
-                    {matchedSubCat.name}
+                    {activeSubDisplayName}
                   </span>
                 </>
               )}
@@ -1467,29 +1625,65 @@ const Shop = ({ onAddToCart }) => {
           </div>
         )}
 
-        {/* Dynamic Collection Subcategory Bar (Excludes redundant "Shop All" links) */}
+        {/* Dynamic Subcategory Bar (Context-aware for both Main Collection & Section Shop All) */}
         {matchedMainCat && collectionSubCategories.length > 0 && (
           <div className="mb-5 flex items-center gap-2 overflow-x-auto pb-1">
-            <button
-              type="button"
-              onClick={() =>
-                updateFilters({
-                  category: matchedMainCat.slug,
-                  subCategory: "",
-                })
-              }
-              className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
-                !activeSubCategory
-                  ? "bg-[#72271D] text-[#FAF6F0]"
-                  : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
-              }`}
-            >
-              All {matchedMainCat.name}
-            </button>
+            {activeHeading && activeHeading.shopAllEntry ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateFilters({
+                      category: matchedMainCat.slug,
+                      subCategory: "",
+                    })
+                  }
+                  className="shrink-0 cursor-pointer rounded-full border border-[#B4AB99]/70 bg-transparent px-4 py-2 text-xs font-semibold text-[#626560] transition hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+                >
+                  All {matchedMainCat.name}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateFilters({
+                      category: matchedMainCat.slug,
+                      subCategory: activeHeading.shopAllEntry.slug,
+                    })
+                  }
+                  className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
+                    isShopAllSubCat
+                      ? "bg-[#72271D] text-[#FAF6F0]"
+                      : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+                  }`}
+                >
+                  All {activeHeading.name}
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() =>
+                  updateFilters({
+                    category: matchedMainCat.slug,
+                    subCategory: "",
+                  })
+                }
+                className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
+                  !activeSubCategory
+                    ? "bg-[#72271D] text-[#FAF6F0]"
+                    : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
+                }`}
+              >
+                All {matchedMainCat.name}
+              </button>
+            )}
 
             {collectionSubCategories.map((sub) => {
               const isSubActive =
-                matchedSubCat && String(matchedSubCat._id) === String(sub._id);
+                !isShopAllSubCat &&
+                matchedSubCat &&
+                String(matchedSubCat._id) === String(sub._id);
               return (
                 <button
                   key={sub._id}
@@ -1497,7 +1691,9 @@ const Shop = ({ onAddToCart }) => {
                   onClick={() =>
                     updateFilters({
                       category: matchedMainCat.slug,
-                      subCategory: isSubActive ? "" : sub.slug,
+                      subCategory: isSubActive
+                        ? activeHeading?.shopAllEntry?.slug || ""
+                        : sub.slug,
                     })
                   }
                   className={`shrink-0 cursor-pointer rounded-full px-4 py-2 text-xs font-semibold transition ${
@@ -1506,7 +1702,7 @@ const Shop = ({ onAddToCart }) => {
                       : "border border-[#B4AB99]/70 bg-transparent text-[#1F201F] hover:border-[#72271D] hover:bg-[#F3EDE4]/60 hover:text-[#72271D]"
                   }`}
                 >
-                  {sub.name}
+                  {sub.displayLabel || sub.name}
                 </button>
               );
             })}
@@ -1682,7 +1878,7 @@ const Shop = ({ onAddToCart }) => {
                 ))}
               </div>
 
-              {/* Manual Load More (Appears ONLY when > 50 items exist, increments by +50 per click) */}
+              {/* Manual Load More */}
               {totalItems > PAGE_SIZE && remainingItemsCount > 0 && (
                 <div className="mt-14 flex flex-col items-center justify-center gap-3 border-t border-[#B4AB99]/40 pt-8 text-center">
                   <p className="text-xs text-[#626560]">
@@ -1711,13 +1907,10 @@ const Shop = ({ onAddToCart }) => {
         </div>
       </section>
 
-      {/* =====================================================================
-          ATELIER FAQ SECTION (Single-Open Accordion + Custom Icons + Studio Palette)
-         ===================================================================== */}
+      {/* ATELIER FAQ SECTION */}
       <section className="mt-10 border-t border-[#B4AB99]/40 bg-[#F3EDE4] py-16 sm:py-24">
         <div className="mx-auto max-w-[1320px] px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-1 items-start gap-10 lg:grid-cols-12 lg:gap-12">
-            {/* Left Intro Column */}
             <div className="lg:sticky lg:top-28 lg:col-span-5">
               <span className="inline-flex items-center gap-2 rounded-full border border-[#B4AB99]/70 bg-[#FAF6F0] px-3.5 py-1.5 text-[10px] font-bold tracking-[0.22em] text-[#72271D] uppercase">
                 <HelpCircle className="h-3.5 w-3.5" />
@@ -1751,7 +1944,6 @@ const Shop = ({ onAddToCart }) => {
               </div>
             </div>
 
-            {/* Right Single-Open Accordion Column */}
             <div className="space-y-3.5 lg:col-span-7">
               {SHOP_FAQS.map((faq, idx) => {
                 const Icon = faq.icon;

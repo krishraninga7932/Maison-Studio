@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Upload,
   X,
@@ -16,6 +16,13 @@ import {
 } from "lucide-react";
 
 const STANDARD_SIZES = ["XS", "S", "M", "L", "XL", "XXL"];
+
+const getRefId = (val) => {
+  if (!val) return "";
+  return typeof val === "object" ? String(val._id) : String(val);
+};
+
+const isShopAllLabel = (name = "") => /^shop\s*all\b/i.test(name.trim());
 
 const createEmptySizeItem = (size = "M") => ({
   size,
@@ -246,13 +253,82 @@ const ProductForm = ({
   const [invalidGroupIndexes, setInvalidGroupIndexes] = useState([]);
   const [compressing, setCompressing] = useState(false);
 
-  const mainCategories = categories.filter((c) => !c.parentCategory);
-  const availableSubCategories = categories.filter(
-    (c) =>
-      c.categoryType !== "heading" &&
-      c.parentCategory &&
-      String(c.parentCategory?._id || c.parentCategory) === String(category)
-  );
+  const mainCategories = useMemo(() => {
+    return categories
+      .filter(
+        (c) =>
+          !getRefId(c.parentCategory) &&
+          c.categoryType !== "heading" &&
+          !isShopAllLabel(c.name)
+      )
+      .sort((a, b) => {
+        const diff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+        if (diff !== 0) return diff;
+        return (a.name || "").localeCompare(b.name || "");
+      });
+  }, [categories]);
+
+  // Grouped subcategories by heading (excludes "Shop All" & headings)
+  const { subCategoryGroups, directSubCategories, totalAvailableSubCount } =
+    useMemo(() => {
+      if (!category) {
+        return {
+          subCategoryGroups: [],
+          directSubCategories: [],
+          totalAvailableSubCount: 0,
+        };
+      }
+
+      const sortByOrderThenName = (a, b) => {
+        const diff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+        if (diff !== 0) return diff;
+        return (a.name || "").localeCompare(b.name || "");
+      };
+
+      const children = categories.filter(
+        (c) => getRefId(c.parentCategory) === String(category)
+      );
+
+      const headings = children
+        .filter((c) => c.categoryType === "heading")
+        .sort(sortByOrderThenName);
+
+      const groups = headings
+        .map((heading) => ({
+          ...heading,
+          items: children
+            .filter(
+              (sub) =>
+                sub.categoryType !== "heading" &&
+                getRefId(sub.headingCategory) === String(heading._id) &&
+                !isShopAllLabel(sub.name)
+            )
+            .sort(sortByOrderThenName),
+        }))
+        .filter((group) => group.items.length > 0);
+
+      const groupedSubIds = new Set(
+        groups.flatMap((g) => g.items.map((s) => String(s._id)))
+      );
+
+      const direct = children
+        .filter(
+          (c) =>
+            c.categoryType !== "heading" &&
+            !isShopAllLabel(c.name) &&
+            !groupedSubIds.has(String(c._id))
+        )
+        .sort(sortByOrderThenName);
+
+      const count =
+        groups.reduce((sum, g) => sum + g.items.length, 0) + direct.length;
+
+      return {
+        subCategoryGroups: groups,
+        directSubCategories: direct,
+        totalAvailableSubCount: count,
+      };
+    }, [categories, category]);
 
   // Prefill on Edit Mode
   useEffect(() => {
@@ -924,22 +1000,31 @@ const ProductForm = ({
             </label>
             <select
               value={subCategory}
-              disabled={!category || availableSubCategories.length === 0}
+              disabled={!category || totalAvailableSubCount === 0}
               onChange={(e) => setSubCategory(e.target.value)}
               className="w-full rounded-xl border border-[#B4AB99]/60 bg-white px-3.5 py-2.5 text-sm text-[#1F201F] outline-none transition focus:border-[#72271D] disabled:bg-[#F3EDE4]/70 disabled:text-[#626560]"
             >
               <option value="">
                 {!category
                   ? "Select Main Category first"
-                  : availableSubCategories.length === 0
+                  : totalAvailableSubCount === 0
                   ? "No subcategories under this department"
                   : "Select Subcategory"}
               </option>
-              {availableSubCategories.map((sub) => (
+
+              {subCategoryGroups.map((group) => (
+                <optgroup key={group._id} label={group.name}>
+                  {group.items.map((sub) => (
+                    <option key={sub._id} value={sub._id}>
+                      {sub.name}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+
+              {directSubCategories.map((sub) => (
                 <option key={sub._id} value={sub._id}>
-                  {sub.headingCategory?.name
-                    ? `${sub.name} (${sub.headingCategory.name})`
-                    : sub.name}
+                  {sub.name}
                 </option>
               ))}
             </select>

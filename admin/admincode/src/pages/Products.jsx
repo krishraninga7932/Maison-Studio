@@ -52,9 +52,12 @@ const Products = () => {
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleting, setDeleting] = useState(false);
 
-  // Search, Category & Storefront Section Filter States
+  // Search, 3-Level Category Filter & Storefront Section Filter States
   const [searchTerm, setSearchTerm] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("");
+  const [selectedCatFilter, setSelectedCatFilter] = useState({
+    type: "all", // "all" | "main" | "heading" | "sub"
+    id: "",
+  });
   const [selectedSection, setSelectedSection] = useState("all");
   const [categoryMenuOpen, setCategoryMenuOpen] = useState(false);
   const categoryMenuRef = useRef(null);
@@ -114,8 +117,14 @@ const Products = () => {
     };
   }, []);
 
-  // Group Main Categories -> Subcategories cleanly (Zero "Shop All", Zero Headings)
+  // 3-Level Hierarchy: Main Categories -> Headings (with All button) -> Real Subcategories (no duplicate "Shop All")
   const groupedCategoryTree = useMemo(() => {
+    const sortByOrderThenName = (a, b) => {
+      const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      if (orderDiff !== 0) return orderDiff;
+      return (a.name || "").localeCompare(b.name || "");
+    };
+
     const mains = categories
       .filter(
         (c) =>
@@ -123,31 +132,63 @@ const Products = () => {
           c.categoryType !== "heading" &&
           !isShopAllLabel(c.name)
       )
-      .sort((a, b) => {
-        const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
-        if (orderDiff !== 0) return orderDiff;
-        return (a.name || "").localeCompare(b.name || "");
-      });
+      .sort(sortByOrderThenName);
 
     return mains.map((main) => {
       const mainId = String(main._id);
-      const seenSubIds = new Set();
+      const children = categories.filter(
+        (c) => getRefId(c.parentCategory) === mainId
+      );
 
-      const subs = categories
-        .filter((c) => {
-          if (getRefId(c.parentCategory) !== mainId) return false;
-          if (c.categoryType === "heading") return false;
-          if (isShopAllLabel(c.name)) return false;
-          const id = String(c._id);
-          if (seenSubIds.has(id)) return false;
-          seenSubIds.add(id);
-          return true;
-        })
-        .sort((a, b) => {
-          const orderDiff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
-          if (orderDiff !== 0) return orderDiff;
-          return (a.name || "").localeCompare(b.name || "");
+      const headings = children
+        .filter((c) => c.categoryType === "heading")
+        .sort(sortByOrderThenName)
+        .map((h) => {
+          const headId = String(h._id);
+          const allUnderHeading = children
+            .filter(
+              (sub) =>
+                sub.categoryType !== "heading" &&
+                getRefId(sub.headingCategory) === headId
+            )
+            .sort(sortByOrderThenName);
+
+          const allChildIds = allUnderHeading.map((s) => String(s._id));
+          const realSubs = allUnderHeading
+            .filter((s) => !isShopAllLabel(s.name))
+            .map((sub) => ({
+              ...sub,
+              productCount: products.filter(
+                (p) => getRefId(p.subCategory) === String(sub._id)
+              ).length,
+            }));
+
+          const headingProductCount = products.filter((p) =>
+            allChildIds.includes(getRefId(p.subCategory))
+          ).length;
+
+          return {
+            ...h,
+            allChildIds,
+            subCategories: realSubs,
+            productCount: headingProductCount,
+          };
         });
+
+      const directSubCategories = children
+        .filter(
+          (c) =>
+            c.categoryType !== "heading" &&
+            !getRefId(c.headingCategory) &&
+            !isShopAllLabel(c.name)
+        )
+        .sort(sortByOrderThenName)
+        .map((sub) => ({
+          ...sub,
+          productCount: products.filter(
+            (p) => getRefId(p.subCategory) === String(sub._id)
+          ).length,
+        }));
 
       const mainProductCount = products.filter(
         (p) => getRefId(p.category) === mainId
@@ -156,36 +197,63 @@ const Products = () => {
       return {
         ...main,
         productCount: mainProductCount,
-        subCategories: subs.map((sub) => ({
-          ...sub,
-          productCount: products.filter(
-            (p) => getRefId(p.subCategory) === String(sub._id)
-          ).length,
-        })),
+        headings,
+        directSubCategories,
       };
     });
   }, [categories, products]);
 
-  // Resolve currently selected main/subcategory info for clean trigger badge
+  // Quick lookup for heading child IDs when filtering by heading
+  const headingChildIdsMap = useMemo(() => {
+    const map = {};
+    groupedCategoryTree.forEach((main) => {
+      main.headings.forEach((h) => {
+        map[String(h._id)] = h.allChildIds;
+      });
+    });
+    return map;
+  }, [groupedCategoryTree]);
+
+  // Resolve active filter badge text for trigger button
   const selectedCategoryInfo = useMemo(() => {
-    if (!selectedCategory) return null;
+    if (selectedCatFilter.type === "all" || !selectedCatFilter.id) return null;
+
     for (const main of groupedCategoryTree) {
-      if (String(main._id) === selectedCategory) {
-        return { isMain: true, mainName: main.name, label: main.name };
+      if (
+        selectedCatFilter.type === "main" &&
+        String(main._id) === selectedCatFilter.id
+      ) {
+        return { tag: "", label: main.name };
       }
-      const matchedSub = main.subCategories.find(
-        (sub) => String(sub._id) === selectedCategory
+
+      for (const h of main.headings) {
+        if (
+          selectedCatFilter.type === "heading" &&
+          String(h._id) === selectedCatFilter.id
+        ) {
+          return { tag: main.name, label: h.name };
+        }
+        const matchedSub = h.subCategories.find(
+          (sub) =>
+            selectedCatFilter.type === "sub" &&
+            String(sub._id) === selectedCatFilter.id
+        );
+        if (matchedSub) {
+          return { tag: h.name, label: matchedSub.name };
+        }
+      }
+
+      const matchedDirect = main.directSubCategories.find(
+        (sub) =>
+          selectedCatFilter.type === "sub" &&
+          String(sub._id) === selectedCatFilter.id
       );
-      if (matchedSub) {
-        return {
-          isMain: false,
-          mainName: main.name,
-          label: matchedSub.name,
-        };
+      if (matchedDirect) {
+        return { tag: main.name, label: matchedDirect.name };
       }
     }
     return null;
-  }, [groupedCategoryTree, selectedCategory]);
+  }, [groupedCategoryTree, selectedCatFilter]);
 
   const preloadProductVariants = (item) => {
     if (!item?.variants?.length) return;
@@ -231,22 +299,31 @@ const Products = () => {
     );
   };
 
-  const confirmDeleteProduct = async () => {
+const confirmDeleteProduct = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
 
     try {
-      await axios.delete(
-        `http://localhost:5000/api/products/${deleteTarget._id}`,
-        { withCredentials: true }
-      );
+      const deletedId = deleteTarget._id;
+      const deletedName = deleteTarget.name;
+
+      await axios.delete(`http://localhost:5000/api/products/${deletedId}`, {
+        withCredentials: true,
+      });
+
+      setProducts((prev) => prev.filter((p) => p._id !== deletedId));
+      setSelectedVariantKeyByProduct((prev) => {
+        const copy = { ...prev };
+        delete copy[deletedId];
+        return copy;
+      });
+
       setToast({
         type: "success",
         title: "Garment Removed",
-        message: `"${deleteTarget.name}" has been deleted from your catalog.`,
+        message: `"${deletedName}" has been deleted from your catalog.`,
       });
       setDeleteTarget(null);
-      await fetchProducts(false);
     } catch (err) {
       console.error("Delete product error:", err);
       setToast({
@@ -339,10 +416,15 @@ const Products = () => {
       item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
       item.slug.toLowerCase().includes(searchTerm.toLowerCase());
 
-    const matchCategory =
-      selectedCategory === "" ||
-      getRefId(item.category) === selectedCategory ||
-      getRefId(item.subCategory) === selectedCategory;
+    let matchCategory = true;
+    if (selectedCatFilter.type === "main") {
+      matchCategory = getRefId(item.category) === selectedCatFilter.id;
+    } else if (selectedCatFilter.type === "heading") {
+      const childIds = headingChildIdsMap[selectedCatFilter.id] || [];
+      matchCategory = childIds.includes(getRefId(item.subCategory));
+    } else if (selectedCatFilter.type === "sub") {
+      matchCategory = getRefId(item.subCategory) === selectedCatFilter.id;
+    }
 
     const matchSection =
       selectedSection === "all" ||
@@ -394,7 +476,7 @@ const Products = () => {
         </div>
       )}
 
-      {/* Search, Grouped Category & Storefront Section Filter Bar */}
+      {/* Search, 3-Level Grouped Category & Storefront Section Filter Bar */}
       <section className="space-y-3 rounded-2xl border border-[#B4AB99]/45 bg-white p-4">
         <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
           <div className="flex flex-1 flex-col gap-3 sm:flex-row sm:items-center">
@@ -409,13 +491,13 @@ const Products = () => {
               />
             </div>
 
-            {/* Custom Grouped Category & Subcategory Filter Popover */}
-            <div ref={categoryMenuRef} className="relative w-full sm:w-64">
+            {/* 3-Level Grouped Category -> Heading -> Subcategory Popover */}
+            <div ref={categoryMenuRef} className="relative w-full sm:w-72">
               <button
                 type="button"
                 onClick={() => setCategoryMenuOpen((prev) => !prev)}
                 className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition ${
-                  categoryMenuOpen || selectedCategory
+                  categoryMenuOpen || selectedCatFilter.type !== "all"
                     ? "border-[#72271D] bg-white text-[#1F201F]"
                     : "border-[#B4AB99]/60 bg-[#FAF6F0]/60 text-[#1F201F] hover:border-[#72271D]"
                 }`}
@@ -423,19 +505,19 @@ const Products = () => {
                 <div className="flex min-w-0 items-center gap-2">
                   <Layers className="h-3.5 w-3.5 shrink-0 text-[#72271D]" />
                   {selectedCategoryInfo ? (
-                    selectedCategoryInfo.isMain ? (
-                      <span className="truncate font-semibold text-[#1F201F]">
-                        {selectedCategoryInfo.label}
-                      </span>
-                    ) : (
+                    selectedCategoryInfo.tag ? (
                       <div className="flex min-w-0 items-center gap-1.5">
                         <span className="shrink-0 rounded-md bg-[#F3EDE4] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#72271D]">
-                          {selectedCategoryInfo.mainName}
+                          {selectedCategoryInfo.tag}
                         </span>
                         <span className="truncate text-[#1F201F]">
                           {selectedCategoryInfo.label}
                         </span>
                       </div>
+                    ) : (
+                      <span className="truncate font-semibold text-[#1F201F]">
+                        {selectedCategoryInfo.label}
+                      </span>
                     )
                   ) : (
                     <span className="truncate text-[#626560]">
@@ -445,19 +527,19 @@ const Products = () => {
                 </div>
 
                 <div className="flex shrink-0 items-center gap-1">
-                  {selectedCategory && (
+                  {selectedCatFilter.type !== "all" && (
                     <span
                       role="button"
                       tabIndex={0}
                       aria-label="Clear category filter"
                       onClick={(e) => {
                         e.stopPropagation();
-                        setSelectedCategory("");
+                        setSelectedCatFilter({ type: "all", id: "" });
                       }}
                       onKeyDown={(e) => {
                         if (e.key === "Enter" || e.key === " ") {
                           e.stopPropagation();
-                          setSelectedCategory("");
+                          setSelectedCatFilter({ type: "all", id: "" });
                         }
                       }}
                       className="rounded-full p-0.5 text-[#626560] transition hover:bg-[#F3EDE4] hover:text-[#72271D]"
@@ -475,30 +557,30 @@ const Products = () => {
 
               {/* Grouped Popover Panel */}
               {categoryMenuOpen && (
-                <div className="absolute top-full left-0 z-30 mt-2 w-full min-w-[290px] overflow-hidden rounded-2xl border border-[#B4AB99]/60 bg-[#FAF6F0] shadow-[0_18px_48px_rgba(31,32,31,0.14)] sm:w-[360px]">
-                  <div className="max-h-[380px] space-y-2.5 overflow-y-auto p-3">
+                <div className="absolute top-full left-0 z-30 mt-2 w-full min-w-[300px] overflow-hidden rounded-2xl border border-[#B4AB99]/60 bg-[#FAF6F0] shadow-[0_18px_48px_rgba(31,32,31,0.14)] sm:w-[390px]">
+                  <div className="max-h-[420px] space-y-2.5 overflow-y-auto p-3">
                     {/* All Categories Option */}
                     <button
                       type="button"
                       onClick={() => {
-                        setSelectedCategory("");
+                        setSelectedCatFilter({ type: "all", id: "" });
                         setCategoryMenuOpen(false);
                       }}
                       className={`flex w-full cursor-pointer items-center justify-between rounded-xl px-3 py-2 text-xs font-semibold transition ${
-                        selectedCategory === ""
+                        selectedCatFilter.type === "all"
                           ? "bg-[#1F201F] text-[#FAF6F0]"
                           : "bg-white text-[#1F201F] hover:bg-[#F3EDE4]"
                       }`}
                     >
                       <span className="flex items-center gap-2">
-                        {selectedCategory === "" && (
+                        {selectedCatFilter.type === "all" && (
                           <Check className="h-3.5 w-3.5" />
                         )}
                         <span>All Categories</span>
                       </span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                          selectedCategory === ""
+                          selectedCatFilter.type === "all"
                             ? "bg-white/15 text-[#FAF6F0]"
                             : "bg-[#F3EDE4] text-[#626560]"
                         }`}
@@ -507,27 +589,32 @@ const Products = () => {
                       </span>
                     </button>
 
-                    {/* Main Categories + Nested Subcategory Chips */}
+                    {/* Main Categories -> Headings (with All button) -> Real Subcategories */}
                     {groupedCategoryTree.map((main) => {
                       const mainId = String(main._id);
-                      const isMainActive = selectedCategory === mainId;
+                      const isMainActive =
+                        selectedCatFilter.type === "main" &&
+                        selectedCatFilter.id === mainId;
 
                       return (
                         <div
                           key={mainId}
                           className="rounded-xl border border-[#B4AB99]/40 bg-white p-2.5"
                         >
-                          {/* Main Category Header Button */}
+                          {/* Main Category Header */}
                           <button
                             type="button"
                             onClick={() => {
-                              setSelectedCategory(mainId);
+                              setSelectedCatFilter({
+                                type: "main",
+                                id: mainId,
+                              });
                               setCategoryMenuOpen(false);
                             }}
                             className={`flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left transition ${
                               isMainActive
                                 ? "bg-[#72271D] text-[#FAF6F0]"
-                                : "bg-[#F3EDE4]/75 text-[#1F201F] hover:bg-[#F3EDE4]"
+                                : "bg-[#F3EDE4]/80 text-[#1F201F] hover:bg-[#F3EDE4]"
                             }`}
                           >
                             <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.14em]">
@@ -547,19 +634,107 @@ const Products = () => {
                             </span>
                           </button>
 
-                          {/* Subcategories Pill Grid */}
-                          {main.subCategories.length > 0 && (
-                            <div className="mt-2 flex flex-wrap gap-1.5 px-0.5">
-                              {main.subCategories.map((sub) => {
+                          {/* Section Headings (e.g. BABY GIRL, BABY BOY, BABY & KIDS HOME) */}
+                          {main.headings.length > 0 && (
+                            <div className="mt-2.5 space-y-2.5 px-1">
+                              {main.headings.map((heading) => {
+                                const headId = String(heading._id);
+                                const isHeadActive =
+                                  selectedCatFilter.type === "heading" &&
+                                  selectedCatFilter.id === headId;
+
+                                return (
+                                  <div
+                                    key={headId}
+                                    className="border-t border-[#B4AB99]/25 pt-2 first:border-t-0 first:pt-0"
+                                  >
+                                    <div className="mb-1.5 flex items-center justify-between gap-2">
+                                      <span className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#72271D]">
+                                        {heading.name}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          setSelectedCatFilter({
+                                            type: "heading",
+                                            id: headId,
+                                          });
+                                          setCategoryMenuOpen(false);
+                                        }}
+                                        className={`cursor-pointer rounded-md px-2 py-0.5 text-[10px] font-semibold transition ${
+                                          isHeadActive
+                                            ? "bg-[#1F201F] text-[#FAF6F0]"
+                                            : "bg-[#FAF6F0] text-[#626560] hover:bg-[#F3EDE4] hover:text-[#1F201F]"
+                                        }`}
+                                      >
+                                        All ({heading.productCount})
+                                      </button>
+                                    </div>
+
+                                    {heading.subCategories.length > 0 && (
+                                      <div className="flex flex-wrap gap-1.5">
+                                        {heading.subCategories.map((sub) => {
+                                          const subId = String(sub._id);
+                                          const isSubActive =
+                                            selectedCatFilter.type === "sub" &&
+                                            selectedCatFilter.id === subId;
+
+                                          return (
+                                            <button
+                                              key={subId}
+                                              type="button"
+                                              onClick={() => {
+                                                setSelectedCatFilter({
+                                                  type: "sub",
+                                                  id: subId,
+                                                });
+                                                setCategoryMenuOpen(false);
+                                              }}
+                                              className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                                                isSubActive
+                                                  ? "border-[#1F201F] bg-[#1F201F] font-semibold text-[#FAF6F0]"
+                                                  : "border-[#B4AB99]/50 bg-[#FAF6F0]/70 text-[#1F201F] hover:border-[#72271D] hover:text-[#72271D]"
+                                              }`}
+                                            >
+                                              <span>{sub.name}</span>
+                                              <span
+                                                className={`text-[10px] ${
+                                                  isSubActive
+                                                    ? "text-[#FAF6F0]/75"
+                                                    : "text-[#626560]"
+                                                }`}
+                                              >
+                                                {sub.productCount}
+                                              </span>
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+
+                          {/* Direct Subcategories without Heading */}
+                          {main.directSubCategories.length > 0 && (
+                            <div className="mt-2 flex flex-wrap gap-1.5 px-1">
+                              {main.directSubCategories.map((sub) => {
                                 const subId = String(sub._id);
-                                const isSubActive = selectedCategory === subId;
+                                const isSubActive =
+                                  selectedCatFilter.type === "sub" &&
+                                  selectedCatFilter.id === subId;
 
                                 return (
                                   <button
                                     key={subId}
                                     type="button"
                                     onClick={() => {
-                                      setSelectedCategory(subId);
+                                      setSelectedCatFilter({
+                                        type: "sub",
+                                        id: subId,
+                                      });
                                       setCategoryMenuOpen(false);
                                     }}
                                     className={`inline-flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
@@ -662,12 +837,16 @@ const Products = () => {
       {filteredProducts.length === 0 ? (
         <div className="rounded-2xl border border-[#B4AB99]/45 bg-white p-12 text-center">
           <p className="font-serif text-xl font-bold text-[#1F201F]">
-            {searchTerm || selectedCategory || selectedSection !== "all"
+            {searchTerm ||
+            selectedCatFilter.type !== "all" ||
+            selectedSection !== "all"
               ? "No matching garments found"
               : "No garments added yet"}
           </p>
           <p className="mt-1 text-xs text-[#626560]">
-            {searchTerm || selectedCategory || selectedSection !== "all"
+            {searchTerm ||
+            selectedCatFilter.type !== "all" ||
+            selectedSection !== "all"
               ? "Try adjusting your search query, category, or section filter."
               : 'Click the "Add New Product" button above to add a new product.'}
           </p>
