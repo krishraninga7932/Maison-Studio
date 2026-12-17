@@ -20,6 +20,45 @@ import Toast from "../components/common/Toast";
 import ConfirmModal from "../components/common/ConfirmModal";
 import ProductForm from "../components/products/ProductForm";
 
+const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "XXL"];
+
+const compareSizes = (a = "", b = "") => {
+  const cleanA = String(a).trim();
+  const cleanB = String(b).trim();
+  const upperA = cleanA.toUpperCase();
+  const upperB = cleanB.toUpperCase();
+
+  // 1. Standard apparel sizes (XS -> XXL)
+  const idxA = SIZE_ORDER.indexOf(upperA);
+  const idxB = SIZE_ORDER.indexOf(upperB);
+  if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+  if (idxA !== -1) return -1;
+  if (idxB !== -1) return 1;
+
+  // 2. Numeric / decimal / unit sizes (8, 8.5, 10, 10.5, 16", 14mm, 3M, 0-3M)
+  const matchA = cleanA.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z"]*)/);
+  const matchB = cleanB.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z"]*)/);
+
+  if (matchA && matchB) {
+    const unitA = matchA[2].toLowerCase();
+    const unitB = matchB[2].toLowerCase();
+    if (unitA !== unitB) return unitA.localeCompare(unitB);
+
+    const numDiff = parseFloat(matchA[1]) - parseFloat(matchB[1]);
+    if (numDiff !== 0) return numDiff;
+  } else if (matchA) {
+    return -1;
+  } else if (matchB) {
+    return 1;
+  }
+
+  // 3. Natural fallback ("UK 8" vs "UK 10", "10mm · 18\"", "One Size", "Adjustable")
+  return cleanA.localeCompare(cleanB, undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+};
+
 const getRefId = (val) => {
   if (!val) return "";
   return typeof val === "object" ? String(val._id) : String(val);
@@ -71,14 +110,14 @@ const Products = () => {
     setError("");
 
     try {
-      const productsRes = await axios.get(
-        "http://localhost:5000/api/products",
-        { withCredentials: true }
-      );
-      const categoriesRes = await axios.get(
-        "http://localhost:5000/api/categories",
-        { withCredentials: true }
-      );
+      const [productsRes, categoriesRes] = await Promise.all([
+        axios.get("http://localhost:5000/api/products", {
+          withCredentials: true,
+        }),
+        axios.get("http://localhost:5000/api/categories", {
+          withCredentials: true,
+        }),
+      ]);
       setProducts(productsRes.data.products || []);
       setCategories(categoriesRes.data.categories || []);
     } catch (err) {
@@ -214,7 +253,7 @@ const Products = () => {
     return map;
   }, [groupedCategoryTree]);
 
-  // Resolve active filter badge text for trigger button
+  // Resolve active filter badge text (shows Department + Heading clearly so Men/Women never mix up)
   const selectedCategoryInfo = useMemo(() => {
     if (selectedCatFilter.type === "all" || !selectedCatFilter.id) return null;
 
@@ -239,7 +278,10 @@ const Products = () => {
             String(sub._id) === selectedCatFilter.id
         );
         if (matchedSub) {
-          return { tag: h.name, label: matchedSub.name };
+          return {
+            tag: `${main.name} · ${h.name}`,
+            label: matchedSub.name,
+          };
         }
       }
 
@@ -294,12 +336,12 @@ const Products = () => {
       .trim()
       .toLowerCase();
 
-    return variants.filter(
-      (v) => (v.color || "").trim().toLowerCase() === targetColor
-    );
+    return variants
+      .filter((v) => (v.color || "").trim().toLowerCase() === targetColor)
+      .sort((a, b) => compareSizes(a.size, b.size));
   };
 
-const confirmDeleteProduct = async () => {
+  const confirmDeleteProduct = async () => {
     if (!deleteTarget) return;
     setDeleting(true);
 
@@ -492,7 +534,7 @@ const confirmDeleteProduct = async () => {
             </div>
 
             {/* 3-Level Grouped Category -> Heading -> Subcategory Popover */}
-            <div ref={categoryMenuRef} className="relative w-full sm:w-72">
+            <div ref={categoryMenuRef} className="relative w-full sm:w-80">
               <button
                 type="button"
                 onClick={() => setCategoryMenuOpen((prev) => !prev)}
@@ -507,7 +549,7 @@ const confirmDeleteProduct = async () => {
                   {selectedCategoryInfo ? (
                     selectedCategoryInfo.tag ? (
                       <div className="flex min-w-0 items-center gap-1.5">
-                        <span className="shrink-0 rounded-md bg-[#F3EDE4] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#72271D]">
+                        <span className="max-w-[140px] shrink-0 truncate rounded-md bg-[#F3EDE4] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#72271D]">
                           {selectedCategoryInfo.tag}
                         </span>
                         <span className="truncate text-[#1F201F]">
@@ -634,7 +676,7 @@ const confirmDeleteProduct = async () => {
                             </span>
                           </button>
 
-                          {/* Section Headings (e.g. BABY GIRL, BABY BOY, BABY & KIDS HOME) */}
+                          {/* Section Headings (e.g. APPAREL, JEWELLERY, SHOES, BABY GIRL) */}
                           {main.headings.length > 0 && (
                             <div className="mt-2.5 space-y-2.5 px-1">
                               {main.headings.map((heading) => {

@@ -33,6 +33,39 @@ import {
 
 const PAGE_SIZE = 50;
 const SIZE_ORDER = ["XS", "S", "M", "L", "XL", "XXL"];
+const compareSizes = (a = "", b = "") => {
+  const cleanA = String(a).trim();
+  const cleanB = String(b).trim();
+  const upperA = cleanA.toUpperCase();
+  const upperB = cleanB.toUpperCase();
+
+  const idxA = SIZE_ORDER.indexOf(upperA);
+  const idxB = SIZE_ORDER.indexOf(upperB);
+  if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+  if (idxA !== -1) return -1;
+  if (idxB !== -1) return 1;
+
+  const matchA = cleanA.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z"]*)/);
+  const matchB = cleanB.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z"]*)/);
+
+  if (matchA && matchB) {
+    const unitA = matchA[2].toLowerCase();
+    const unitB = matchB[2].toLowerCase();
+    if (unitA !== unitB) return unitA.localeCompare(unitB);
+
+    const numDiff = parseFloat(matchA[1]) - parseFloat(matchB[1]);
+    if (numDiff !== 0) return numDiff;
+  } else if (matchA) {
+    return -1;
+  } else if (matchB) {
+    return 1;
+  }
+
+  return cleanA.localeCompare(cleanB, undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+};
 
 const SORT_OPTIONS = [
   { value: "", label: "Featured & New" },
@@ -48,7 +81,8 @@ const SHOP_FAQS = [
     id: "sizing",
     icon: Ruler,
     tag: "Fit & Proportions",
-    question: "How do Maison Studio silhouettes fit compared to standard sizing?",
+    question:
+      "How do Maison Studio silhouettes fit compared to standard sizing?",
     answer:
       "Every garment is drafted on our in-house atelier blocks with clean shoulder alignment and comfortable movement ease. Choose your regular size for our intended tailored drape, or size up once if you prefer a more relaxed layered silhouette.",
   },
@@ -107,8 +141,8 @@ const getVariantPriceInfo = (variant, fallbackProduct) => {
     variant?.discountPrice !== undefined && variant?.discountPrice !== null
       ? Number(variant.discountPrice)
       : fallbackProduct?.discountPrice
-      ? Number(fallbackProduct.discountPrice)
-      : 0;
+        ? Number(fallbackProduct.discountPrice)
+        : 0;
 
   const hasDiscount = discount > 0 && discount < regular;
   const finalPrice = hasDiscount ? discount : regular;
@@ -143,8 +177,8 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
         const varImgs = Array.isArray(v.images)
           ? v.images.map((i) => i?.url).filter(Boolean)
           : v.image?.url
-          ? [v.image.url]
-          : [];
+            ? [v.image.url]
+            : [];
         map.set(key, {
           name,
           code: v.colorCode || "#1F201F",
@@ -167,7 +201,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
       ? variants.filter(
           (v) =>
             (v.color || "").trim().toLowerCase() ===
-            activeColorGroup.name.toLowerCase()
+            activeColorGroup.name.toLowerCase(),
         )
       : variants;
 
@@ -188,14 +222,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
       }
     });
 
-    return list.sort((a, b) => {
-      const idxA = SIZE_ORDER.indexOf(a.sizeLabel.toUpperCase());
-      const idxB = SIZE_ORDER.indexOf(b.sizeLabel.toUpperCase());
-      if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-      if (idxA !== -1) return -1;
-      if (idxB !== -1) return 1;
-      return a.sizeLabel.localeCompare(b.sizeLabel);
-    });
+    return list.sort((a, b) => compareSizes(a.sizeLabel, b.sizeLabel));
   }, [variants, activeColorGroup]);
 
   useEffect(() => {
@@ -204,7 +231,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
       return;
     }
     const stillValid = availableSizeVariants.some(
-      (s) => s.sizeLabel.toLowerCase() === selectedSize.toLowerCase()
+      (s) => s.sizeLabel.toLowerCase() === selectedSize.toLowerCase(),
     );
     if (!stillValid) {
       const firstInStock =
@@ -222,7 +249,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
         (v) =>
           (v.color || "").trim().toLowerCase() ===
             activeColorGroup.name.toLowerCase() &&
-          (v.size || "").trim().toLowerCase() === selectedSize.toLowerCase()
+          (v.size || "").trim().toLowerCase() === selectedSize.toLowerCase(),
       );
       if (exact) return exact;
     }
@@ -230,7 +257,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
     if (selectedSize) {
       const bySize = variants.find(
         (v) =>
-          (v.size || "").trim().toLowerCase() === selectedSize.toLowerCase()
+          (v.size || "").trim().toLowerCase() === selectedSize.toLowerCase(),
       );
       if (bySize) return bySize;
     }
@@ -239,7 +266,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
       const byColor = variants.find(
         (v) =>
           (v.color || "").trim().toLowerCase() ===
-          activeColorGroup.name.toLowerCase()
+          activeColorGroup.name.toLowerCase(),
       );
       if (byColor) return byColor;
     }
@@ -249,7 +276,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
 
   const fallbackImages = useMemo(
     () => (product.images || []).map((i) => i?.url).filter(Boolean),
-    [product.images]
+    [product.images],
   );
 
   const displayImages =
@@ -284,12 +311,12 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
             size: activeVariant?.size || selectedSize || "",
             quantity: 1,
           },
-          { withCredentials: true }
+          { withCredentials: true },
         );
       } catch {
         try {
           const existing = JSON.parse(
-            localStorage.getItem("maison_cart") || "[]"
+            localStorage.getItem("maison_cart") || "[]",
           );
           const key = `${product._id}-${
             activeVariant?._id || selectedSize || "default"
@@ -335,9 +362,7 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
                   alt={product.name}
                   loading="lazy"
                   className={`h-full w-full object-cover object-top transition-all duration-500 ${
-                    hoverImg
-                      ? "group-hover:opacity-0"
-                      : "group-hover:scale-105"
+                    hoverImg ? "group-hover:opacity-0" : "group-hover:scale-105"
                   }`}
                 />
                 {hoverImg && (
@@ -415,8 +440,8 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
                           !szObj.inStock
                             ? "cursor-not-allowed bg-[#F3EDE4]/50 text-[#626560]/40 line-through"
                             : isSelected
-                            ? "bg-[#1F201F] text-[#FAF6F0]"
-                            : "bg-[#F3EDE4] text-[#1F201F] hover:bg-[#72271D] hover:text-[#FAF6F0]"
+                              ? "bg-[#1F201F] text-[#FAF6F0]"
+                              : "bg-[#F3EDE4] text-[#1F201F] hover:bg-[#72271D] hover:text-[#FAF6F0]"
                         }`}
                       >
                         {szObj.sizeLabel}
@@ -492,8 +517,8 @@ const EditorialProductCard = ({ product, onAddToCart }) => {
                 isOutOfStock
                   ? "cursor-not-allowed bg-[#F3EDE4] text-[#626560]"
                   : addedFeedback
-                  ? "bg-emerald-700 text-[#FAF6F0]"
-                  : "bg-[#1F201F] text-[#FAF6F0] hover:bg-[#72271D]"
+                    ? "bg-emerald-700 text-[#FAF6F0]"
+                    : "bg-[#1F201F] text-[#FAF6F0] hover:bg-[#72271D]"
               }`}
             >
               {isOutOfStock ? (
@@ -536,11 +561,11 @@ const Shop = ({ onAddToCart }) => {
 
   const activeColors = useMemo(
     () => parseCsvParam(activeColorParam),
-    [activeColorParam]
+    [activeColorParam],
   );
   const activeSizes = useMemo(
     () => parseCsvParam(activeSizeParam),
-    [activeSizeParam]
+    [activeSizeParam],
   );
 
   // Banner & Catalog States
@@ -649,7 +674,12 @@ const Shop = ({ onAddToCart }) => {
       (prev) => {
         const next = new URLSearchParams(prev);
         Object.entries(updates).forEach(([key, val]) => {
-          if (val === undefined || val === null || val === "" || val === false) {
+          if (
+            val === undefined ||
+            val === null ||
+            val === "" ||
+            val === false
+          ) {
             next.delete(key);
           } else {
             next.set(key, String(val));
@@ -657,13 +687,13 @@ const Shop = ({ onAddToCart }) => {
         });
         return next;
       },
-      { replace: true }
+      { replace: true },
     );
   };
 
   const toggleSizeSelection = (sizeVal) => {
     const exists = activeSizes.some(
-      (s) => s.toLowerCase() === sizeVal.toLowerCase()
+      (s) => s.toLowerCase() === sizeVal.toLowerCase(),
     );
     const updated = exists
       ? activeSizes.filter((s) => s.toLowerCase() !== sizeVal.toLowerCase())
@@ -673,7 +703,7 @@ const Shop = ({ onAddToCart }) => {
 
   const toggleColorSelection = (colorVal) => {
     const exists = activeColors.some(
-      (c) => c.toLowerCase() === colorVal.toLowerCase()
+      (c) => c.toLowerCase() === colorVal.toLowerCase(),
     );
     const updated = exists
       ? activeColors.filter((c) => c.toLowerCase() !== colorVal.toLowerCase())
@@ -775,7 +805,7 @@ const Shop = ({ onAddToCart }) => {
     return mains.map((main) => {
       const mainId = String(main._id);
       const children = categories.filter(
-        (c) => getRefId(c.parentCategory) === mainId
+        (c) => getRefId(c.parentCategory) === mainId,
       );
 
       const headings = children
@@ -784,7 +814,7 @@ const Shop = ({ onAddToCart }) => {
           const allItems = children.filter(
             (sub) =>
               sub.categoryType !== "heading" &&
-              getRefId(sub.headingCategory) === String(h._id)
+              getRefId(sub.headingCategory) === String(h._id),
           );
           const shopAllEntry =
             allItems.find((sub) => isShopAllName(sub.name)) || null;
@@ -799,7 +829,7 @@ const Shop = ({ onAddToCart }) => {
         });
 
       const directLinks = children.filter(
-        (c) => c.categoryType !== "heading" && !getRefId(c.headingCategory)
+        (c) => c.categoryType !== "heading" && !getRefId(c.headingCategory),
       );
 
       return { ...main, headings, directLinks };
@@ -812,7 +842,7 @@ const Shop = ({ onAddToCart }) => {
       categories.find(
         (c) =>
           c.slug === activeSubCategory ||
-          String(c._id) === String(activeSubCategory)
+          String(c._id) === String(activeSubCategory),
       ) || null
     );
   }, [categories, activeSubCategory]);
@@ -823,7 +853,7 @@ const Shop = ({ onAddToCart }) => {
         categoryTree.find(
           (c) =>
             c.slug === activeCategory ||
-            String(c._id) === String(activeCategory)
+            String(c._id) === String(activeCategory),
         ) || null
       );
     }
@@ -837,7 +867,7 @@ const Shop = ({ onAddToCart }) => {
   // Detect if the active subCategory is a heading's "Shop All" link (e.g. Baby Girl -> Shop All)
   const isShopAllSubCat = useMemo(
     () => Boolean(matchedSubCat && isShopAllName(matchedSubCat.name)),
-    [matchedSubCat]
+    [matchedSubCat],
   );
 
   // Find which heading group (e.g. BABY GIRL / BABY BOY / BABY & KIDS HOME) the active subCategory belongs to
@@ -863,7 +893,7 @@ const Shop = ({ onAddToCart }) => {
     const activeOnly = allBanners.filter(
       (b) =>
         b.isActive !== false &&
-        (b.placement || "").trim().toLowerCase() !== "home_hero"
+        (b.placement || "").trim().toLowerCase() !== "home_hero",
     );
     if (activeOnly.length === 0) return [];
 
@@ -871,7 +901,7 @@ const Shop = ({ onAddToCart }) => {
     if (matchedSubCat) {
       const subId = String(matchedSubCat._id);
       const subBanners = activeOnly.filter(
-        (b) => b.placement === "category" && getRefId(b.category) === subId
+        (b) => b.placement === "category" && getRefId(b.category) === subId,
       );
       if (subBanners.length > 0) return subBanners;
     }
@@ -880,7 +910,7 @@ const Shop = ({ onAddToCart }) => {
     if (isShopAllSubCat && activeHeading) {
       const headId = String(activeHeading._id);
       const headBanners = activeOnly.filter(
-        (b) => b.placement === "category" && getRefId(b.category) === headId
+        (b) => b.placement === "category" && getRefId(b.category) === headId,
       );
       if (headBanners.length > 0) return headBanners;
     }
@@ -889,7 +919,7 @@ const Shop = ({ onAddToCart }) => {
     if (matchedMainCat) {
       const mainId = String(matchedMainCat._id);
       return activeOnly.filter(
-        (b) => b.placement === "category" && getRefId(b.category) === mainId
+        (b) => b.placement === "category" && getRefId(b.category) === mainId,
       );
     }
 
@@ -938,7 +968,7 @@ const Shop = ({ onAddToCart }) => {
       h.realItems.map((sub) => ({
         ...sub,
         headingName: h.name,
-      }))
+      })),
     );
     const directReal = (matchedMainCat.directLinks || [])
       .filter((sub) => !isShopAllName(sub.name))
@@ -1024,7 +1054,7 @@ const Shop = ({ onAddToCart }) => {
 
   const getColorCodeByName = (name) => {
     const found = availableColors.find(
-      (c) => c.name.toLowerCase() === name.toLowerCase()
+      (c) => c.name.toLowerCase() === name.toLowerCase(),
     );
     return found?.code || "#1F201F";
   };
@@ -1064,7 +1094,7 @@ const Shop = ({ onAddToCart }) => {
         // Heading "Shop All" filter: include all products belonging to that heading's subcategories
         if (isShopAllSubCat && shopAllHeadingSubIds.length > 0) {
           list = list.filter((prod) =>
-            shopAllHeadingSubIds.includes(getRefId(prod.subCategory))
+            shopAllHeadingSubIds.includes(getRefId(prod.subCategory)),
           );
         }
 
@@ -1072,8 +1102,8 @@ const Shop = ({ onAddToCart }) => {
           const wantedColors = activeColors.map((c) => c.toLowerCase());
           list = list.filter((prod) =>
             (prod.variants || []).some((v) =>
-              wantedColors.includes((v.color || "").trim().toLowerCase())
-            )
+              wantedColors.includes((v.color || "").trim().toLowerCase()),
+            ),
           );
         }
 
@@ -1081,14 +1111,14 @@ const Shop = ({ onAddToCart }) => {
           const wantedSizes = activeSizes.map((s) => s.toLowerCase());
           list = list.filter((prod) =>
             (prod.variants || []).some((v) =>
-              wantedSizes.includes((v.size || "").trim().toLowerCase())
-            )
+              wantedSizes.includes((v.size || "").trim().toLowerCase()),
+            ),
           );
         }
 
         if (activeSort === "newest") {
           list.sort(
-            (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0)
+            (a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0),
           );
         } else if (activeSort === "price_asc") {
           list.sort((a, b) => getProductMinPrice(a) - getProductMinPrice(b));
@@ -1139,9 +1169,12 @@ const Shop = ({ onAddToCart }) => {
   const totalItems = products.length;
   const displayedProducts = useMemo(
     () => products.slice(0, visibleCount),
-    [products, visibleCount]
+    [products, visibleCount],
   );
-  const remainingItemsCount = Math.max(0, totalItems - displayedProducts.length);
+  const remainingItemsCount = Math.max(
+    0,
+    totalItems - displayedProducts.length,
+  );
 
   // Mobile (1 or 2, default 2) + Desktop (2, 3, or 4, default 4)
   const gridClass = useMemo(() => {
@@ -1150,8 +1183,8 @@ const Shop = ({ onAddToCart }) => {
       desktopCols === 2
         ? "lg:grid-cols-2"
         : desktopCols === 3
-        ? "lg:grid-cols-3"
-        : "lg:grid-cols-4";
+          ? "lg:grid-cols-3"
+          : "lg:grid-cols-4";
     return `${mobilePart} sm:grid-cols-2 ${desktopPart}`;
   }, [mobileCols, desktopCols]);
 
@@ -1253,11 +1286,11 @@ const Shop = ({ onAddToCart }) => {
       const lbl =
         activeMinPrice && activeMaxPrice
           ? `₹${Number(activeMinPrice).toLocaleString("en-IN")} – ₹${Number(
-              activeMaxPrice
+              activeMaxPrice,
             ).toLocaleString("en-IN")}`
           : activeMinPrice
-          ? `From ₹${Number(activeMinPrice).toLocaleString("en-IN")}`
-          : `Up to ₹${Number(activeMaxPrice).toLocaleString("en-IN")}`;
+            ? `From ₹${Number(activeMinPrice).toLocaleString("en-IN")}`
+            : `Up to ₹${Number(activeMaxPrice).toLocaleString("en-IN")}`;
       list.push({
         key: "price",
         label: lbl,
@@ -1922,8 +1955,9 @@ const Shop = ({ onAddToCart }) => {
               </h2>
 
               <p className="mt-3.5 max-w-md text-xs leading-relaxed text-[#626560] sm:text-sm">
-                Everything you need to know about our natural weaves, small-batch
-                sizing blocks, 48-hour dispatch, and doorstep exchanges.
+                Everything you need to know about our natural weaves,
+                small-batch sizing blocks, 48-hour dispatch, and doorstep
+                exchanges.
               </p>
 
               <div className="mt-7 rounded-2xl border border-[#B4AB99]/55 bg-[#FAF6F0] p-5">
@@ -2165,7 +2199,7 @@ const Shop = ({ onAddToCart }) => {
                 <div className="mt-3 flex flex-wrap gap-2">
                   {availableSizes.map((sz) => {
                     const selected = activeSizes.some(
-                      (s) => s.toUpperCase() === sz
+                      (s) => s.toUpperCase() === sz,
                     );
                     return (
                       <button
@@ -2218,7 +2252,7 @@ const Shop = ({ onAddToCart }) => {
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   {availableColors.map((clr) => {
                     const selected = activeColors.some(
-                      (c) => c.toLowerCase() === clr.name.toLowerCase()
+                      (c) => c.toLowerCase() === clr.name.toLowerCase(),
                     );
                     return (
                       <div key={clr.name} className="group/swatch relative">
@@ -2258,9 +2292,7 @@ const Shop = ({ onAddToCart }) => {
                   <button
                     key={item.key}
                     type="button"
-                    onClick={() =>
-                      updateFilters({ [item.key]: !item.active })
-                    }
+                    onClick={() => updateFilters({ [item.key]: !item.active })}
                     className={`cursor-pointer rounded-xl border px-3 py-2 text-xs font-semibold transition ${
                       item.active
                         ? "border-[#72271D] bg-[#72271D] text-[#FAF6F0]"

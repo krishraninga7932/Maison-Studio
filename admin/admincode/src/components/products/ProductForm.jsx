@@ -24,6 +24,43 @@ const getRefId = (val) => {
 
 const isShopAllLabel = (name = "") => /^shop\s*all\b/i.test(name.trim());
 
+const compareSizes = (a = "", b = "") => {
+  const cleanA = String(a).trim();
+  const cleanB = String(b).trim();
+  const upperA = cleanA.toUpperCase();
+  const upperB = cleanB.toUpperCase();
+
+  // 1. Standard apparel sizes (XS -> XXL)
+  const idxA = STANDARD_SIZES.indexOf(upperA);
+  const idxB = STANDARD_SIZES.indexOf(upperB);
+  if (idxA !== -1 && idxB !== -1) return idxA - idxB;
+  if (idxA !== -1) return -1;
+  if (idxB !== -1) return 1;
+
+  // 2. Numeric / decimal / unit sizes (8, 8.5, 10, 10.5, 16", 14mm, 3M, 0-3M)
+  const matchA = cleanA.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z"]*)/);
+  const matchB = cleanB.match(/^(\d+(?:\.\d+)?)\s*([a-zA-Z"]*)/);
+
+  if (matchA && matchB) {
+    const unitA = matchA[2].toLowerCase();
+    const unitB = matchB[2].toLowerCase();
+    if (unitA !== unitB) return unitA.localeCompare(unitB);
+
+    const numDiff = parseFloat(matchA[1]) - parseFloat(matchB[1]);
+    if (numDiff !== 0) return numDiff;
+  } else if (matchA) {
+    return -1;
+  } else if (matchB) {
+    return 1;
+  }
+
+  // 3. Natural fallback ("UK 8" vs "UK 10", "10mm · 18\"", "One Size", "Adjustable")
+  return cleanA.localeCompare(cleanB, undefined, {
+    numeric: true,
+    sensitivity: "base",
+  });
+};
+
 const createEmptySizeItem = (size = "M") => ({
   size,
   price: "",
@@ -48,14 +85,7 @@ const getSafePickerHex = (hex) => {
 };
 
 const sortSizesList = (sizesArr) => {
-  return [...sizesArr].sort((a, b) => {
-    const idxA = STANDARD_SIZES.indexOf(a.size.toUpperCase());
-    const idxB = STANDARD_SIZES.indexOf(b.size.toUpperCase());
-    if (idxA !== -1 && idxB !== -1) return idxA - idxB;
-    if (idxA !== -1) return -1;
-    if (idxB !== -1) return 1;
-    return a.size.localeCompare(b.size);
-  });
+  return [...sizesArr].sort((a, b) => compareSizes(a.size, b.size));
 };
 
 const groupFlatVariantsByColor = (
