@@ -87,17 +87,25 @@ const createBanner = async (req, res) => {
       targetCategory = catDoc._id;
     }
 
-    // Image is optional — defaults to empty so storefront uses solid #1F201F background
-    let uploadedImage = { url: "", publicId: "" };
-    if (req.file) {
-      uploadedImage = await uploadBannerToCloudinary(req.file);
-    }
+    // Both desktop and mobile images are optional
+    const desktopFile = req.files?.image?.[0] || req.file;
+    const mobileFile = req.files?.mobileImage?.[0];
+
+    const [uploadedImage, uploadedMobileImage] = await Promise.all([
+      desktopFile
+        ? uploadBannerToCloudinary(desktopFile)
+        : Promise.resolve({ url: "", publicId: "" }),
+      mobileFile
+        ? uploadBannerToCloudinary(mobileFile)
+        : Promise.resolve({ url: "", publicId: "" }),
+    ]);
 
     const banner = await Banner.create({
       title: title.trim(),
       description: description ? description.trim() : "",
       badge: badge ? badge.trim() : "",
       image: uploadedImage,
+      mobileImage: uploadedMobileImage,
       placement: cleanPlacement,
       category: targetCategory,
       primaryButtonText: primaryButtonText ? primaryButtonText.trim() : "",
@@ -184,6 +192,7 @@ const updateBanner = async (req, res) => {
       secondaryButtonLink,
       isActive,
       removeImage,
+      removeMobileImage,
     } = req.body;
 
     const banner = await Banner.findById(id);
@@ -194,13 +203,25 @@ const updateBanner = async (req, res) => {
       });
     }
 
-    if (req.file) {
+    const desktopFile = req.files?.image?.[0] || req.file;
+    const mobileFile = req.files?.mobileImage?.[0];
+
+    if (desktopFile) {
       await cleanupCloudinaryImage(banner.image?.publicId);
-      const uploadedImage = await uploadBannerToCloudinary(req.file);
+      const uploadedImage = await uploadBannerToCloudinary(desktopFile);
       banner.image = uploadedImage;
     } else if (toBool(removeImage, false)) {
       await cleanupCloudinaryImage(banner.image?.publicId);
       banner.image = { url: "", publicId: "" };
+    }
+
+    if (mobileFile) {
+      await cleanupCloudinaryImage(banner.mobileImage?.publicId);
+      const uploadedMobileImage = await uploadBannerToCloudinary(mobileFile);
+      banner.mobileImage = uploadedMobileImage;
+    } else if (toBool(removeMobileImage, false)) {
+      await cleanupCloudinaryImage(banner.mobileImage?.publicId);
+      banner.mobileImage = { url: "", publicId: "" };
     }
 
     const nextPlacement = placement !== undefined ? placement : banner.placement;
@@ -272,7 +293,10 @@ const deleteBanner = async (req, res) => {
       });
     }
 
-    await cleanupCloudinaryImage(banner.image?.publicId);
+    await Promise.all([
+      cleanupCloudinaryImage(banner.image?.publicId),
+      cleanupCloudinaryImage(banner.mobileImage?.publicId),
+    ]);
     await Banner.findByIdAndDelete(id);
 
     return res.status(200).json({

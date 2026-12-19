@@ -9,19 +9,24 @@ const {
 } = require("../controllers/bannerController");
 const { protect, authorize } = require("../middlewares/authMiddleware");
 
+const bannerUpload = upload.fields([
+  { name: "image", maxCount: 1 },
+  { name: "mobileImage", maxCount: 1 },
+]);
+
 router.get("/", getBanners);
 router.post(
   "/",
   protect,
   authorize("admin"),
-  upload.single("image"),
+  bannerUpload,
   createBanner
 );
 router.put(
   "/:id",
   protect,
   authorize("admin"),
-  upload.single("image"),
+  bannerUpload,
   updateBanner
 );
 router.delete("/:id", protect, authorize("admin"), deleteBanner);

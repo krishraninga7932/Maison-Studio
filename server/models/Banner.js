@@ -21,7 +21,17 @@ const bannerSchema = new mongoose.Schema(
     image: {
       url: {
         type: String,
-        // required: [true, "Banner image is required"],
+        default: "",
+      },
+      publicId: {
+        type: String,
+        default: "",
+      },
+    },
+    mobileImage: {
+      url: {
+        type: String,
+        default: "",
       },
       publicId: {
         type: String,
@@ -77,4 +87,4 @@ const bannerSchema = new mongoose.Schema(
 );
 
 const Banner = mongoose.model("Banner", bannerSchema);
-module.exports = Banner;  
+module.exports = Banner;

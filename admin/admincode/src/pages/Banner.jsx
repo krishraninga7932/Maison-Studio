@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import axios from "axios";
 import {
   Plus,
@@ -11,6 +11,8 @@ import {
   EyeOff,
   AlertCircle,
   Sparkles,
+  Smartphone,
+  Monitor,
 } from "lucide-react";
 import Loader from "../components/common/Loader";
 import Modal from "../components/common/Modal";
@@ -23,7 +25,6 @@ const PLACEMENT_OPTIONS = [
   { value: "new_arrivals", label: "New Arrivals Page" },
   { value: "best_sellers", label: "Best Sellers Page" },
   { value: "on_sale", label: "On Sale / Offers Page" },
-  { value: "shop_all", label: "Shop All Page" },
 ];
 
 const PLACEMENT_LABELS = PLACEMENT_OPTIONS.reduce((acc, p) => {
@@ -46,9 +47,26 @@ const INITIAL_FORM = {
   imageFile: null,
   imagePreview: "",
   removeImage: false,
+  existingMobileImageUrl: "",
+  mobileImageFile: null,
+  mobileImagePreview: "",
+  removeMobileImage: false,
 };
 
-const compressWideBanner = (file, maxWidth = 1800, quality = 0.84) => {
+const getRefId = (val) => {
+  if (!val) return "";
+  return typeof val === "object" ? String(val._id) : String(val);
+};
+
+const isShopAllName = (name = "") => /^shop\s*all\b/i.test(name.trim());
+
+const sortCategories = (a, b) => {
+  const diff = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+  if (diff !== 0) return diff;
+  return (a.name || "").localeCompare(b.name || "");
+};
+
+const compressBannerImage = (file, maxWidth = 1800, quality = 0.84) => {
   return new Promise((resolve) => {
     if (!file.type.startsWith("image/") || file.size <= 350 * 1024) {
       return resolve(file);
@@ -181,38 +199,141 @@ const Banners = () => {
     }
   };
 
-  const mainCategories = categories
-    .filter((c) => !c.parentCategory)
-    .sort((a, b) => a.name.localeCompare(b.name));
+  // Structured Category Tree: Main -> Section Headings -> Real Subcategories
+  const { categoryTree, categoryLabelMap, shopAllToHeadingIdMap } =
+    useMemo(() => {
+      const mains = categories
+        .filter((c) => !getRefId(c.parentCategory))
+        .sort(sortCategories);
 
-  const subCategories = categories
-    .filter((c) => Boolean(c.parentCategory))
-    .sort((a, b) => a.name.localeCompare(b.name));
+      const labelMap = new Map();
+      const shopAllMap = new Map();
 
-  const destinationOptions = [
-    { label: "None (Button Hidden)", value: "" },
-    { label: "All Products (/shop)", value: "/shop" },
-    { label: "New Arrivals", value: "/shop?newArrival=true" },
-    { label: "Best Sellers", value: "/shop?bestSeller=true" },
-    { label: "On Sale / Offers", value: "/shop?onSale=true" },
-    ...mainCategories.map((m) => ({
-      label: `Category: ${m.name}`,
-      value: `/shop?category=${m.slug}`,
-    })),
-    ...subCategories.map((s) => {
-      const parentSlug = s.parentCategory?.slug || "";
-      const parentName = s.parentCategory?.name || "";
-      const url = parentSlug
-        ? `/shop?category=${parentSlug}&subCategory=${s.slug}`
-        : `/shop?subCategory=${s.slug}`;
+      const tree = mains.map((main) => {
+        const mainId = String(main._id);
+        labelMap.set(mainId, `${main.name} (Main Page)`);
+
+        const children = categories
+          .filter((c) => getRefId(c.parentCategory) === mainId)
+          .sort(sortCategories);
+
+        const headingDocs = children.filter(
+          (c) => c.categoryType === "heading"
+        );
+        const headingIdSet = new Set(headingDocs.map((h) => String(h._id)));
+
+        const headings = headingDocs.map((h) => {
+          const headId = String(h._id);
+          labelMap.set(headId, `${main.name} › ${h.name} (Section)`);
+
+          const allItems = children.filter(
+            (sub) =>
+              sub.categoryType !== "heading" &&
+              getRefId(sub.headingCategory) === headId
+          );
+
+          const shopAllEntry =
+            allItems.find((sub) => isShopAllName(sub.name)) || null;
+          if (shopAllEntry) {
+            shopAllMap.set(String(shopAllEntry._id), headId);
+            labelMap.set(
+              String(shopAllEntry._id),
+              `${main.name} › ${h.name} (Section)`
+            );
+          }
+
+          const realItems = allItems.filter((sub) => !isShopAllName(sub.name));
+          realItems.forEach((sub) => {
+            labelMap.set(
+              String(sub._id),
+              `${main.name} › ${h.name} › ${sub.name}`
+            );
+          });
+
+          return {
+            ...h,
+            shopAllEntry,
+            realItems,
+          };
+        });
+
+        const directLinks = children.filter(
+          (c) =>
+            c.categoryType !== "heading" &&
+            !headingIdSet.has(getRefId(c.headingCategory)) &&
+            !isShopAllName(c.name)
+        );
+
+        directLinks.forEach((sub) => {
+          labelMap.set(String(sub._id), `${main.name} › ${sub.name}`);
+        });
+
+        return {
+          ...main,
+          headings,
+          directLinks,
+        };
+      });
+
       return {
-        label: parentName
-          ? `${parentName} → ${s.name}`
-          : `Subcategory: ${s.name}`,
-        value: url,
+        categoryTree: tree,
+        categoryLabelMap: labelMap,
+        shopAllToHeadingIdMap: shopAllMap,
       };
-    }),
-  ];
+    }, [categories]);
+
+  // Grouped Destination Options for Action Buttons
+  const destinationGroups = useMemo(() => {
+    const groups = [
+      {
+        label: "Store Pages",
+        options: [
+          { label: "All Products (/shop)", value: "/shop" },
+          { label: "New Arrivals", value: "/shop?newArrival=true" },
+          { label: "Best Sellers", value: "/shop?bestSeller=true" },
+          { label: "On Sale / Offers", value: "/shop?onSale=true" },
+        ],
+      },
+    ];
+
+    categoryTree.forEach((main) => {
+      const opts = [
+        {
+          label: `${main.name} (All)`,
+          value: `/shop?category=${main.slug}`,
+        },
+      ];
+
+      main.headings.forEach((h) => {
+        if (h.shopAllEntry) {
+          opts.push({
+            label: `\u00A0\u00A0▸ ${main.name} › ${h.name} (All)`,
+            value: `/shop?category=${main.slug}&subCategory=${h.shopAllEntry.slug}`,
+          });
+        }
+        h.realItems.forEach((sub) => {
+          opts.push({
+            label: `\u00A0\u00A0\u00A0\u00A0• ${main.name} › ${h.name} › ${sub.name}`,
+            value: `/shop?category=${main.slug}&subCategory=${sub.slug}`,
+          });
+        });
+      });
+
+      main.directLinks.forEach((sub) => {
+        opts.push({
+          label: `\u00A0\u00A0• ${main.name} › ${sub.name}`,
+          value: `/shop?category=${main.slug}&subCategory=${sub.slug}`,
+        });
+      });
+
+      groups.push({
+        label: main.name,
+        options: opts,
+      });
+    });
+
+    return groups;
+  }, [categoryTree]);
 
   const activeCountBySlot = banners.reduce((acc, b) => {
     if (!b.isActive) return acc;
@@ -235,13 +356,16 @@ const Banners = () => {
   };
 
   const openEditModal = (banner) => {
+    const rawCatId = getRefId(banner.category);
+    const normalizedCatId = shopAllToHeadingIdMap.get(rawCatId) || rawCatId;
+
     setEditingBanner(banner);
     setForm({
       title: banner.title || "",
       description: banner.description || "",
       badge: banner.badge || "",
       placement: banner.placement || "home_hero",
-      category: banner.category?._id || banner.category || "",
+      category: normalizedCatId,
       primaryButtonText: banner.primaryButtonText || "",
       primaryButtonLink: banner.primaryButtonLink || "",
       secondaryButtonText: banner.secondaryButtonText || "",
@@ -251,6 +375,10 @@ const Banners = () => {
       imageFile: null,
       imagePreview: "",
       removeImage: false,
+      existingMobileImageUrl: banner.mobileImage?.url || "",
+      mobileImageFile: null,
+      mobileImagePreview: "",
+      removeMobileImage: false,
     });
     setFormError("");
     setIsModalOpen(true);
@@ -284,6 +412,30 @@ const Banners = () => {
       imagePreview: "",
       existingImageUrl: "",
       removeImage: true,
+    }));
+  };
+
+  const handleMobileImagePick = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const previewUrl = URL.createObjectURL(file);
+    setForm((prev) => ({
+      ...prev,
+      mobileImageFile: file,
+      mobileImagePreview: previewUrl,
+      removeMobileImage: false,
+    }));
+    setFormError("");
+    e.target.value = "";
+  };
+
+  const handleRemoveMobileImage = () => {
+    setForm((prev) => ({
+      ...prev,
+      mobileImageFile: null,
+      mobileImagePreview: "",
+      existingMobileImageUrl: "",
+      removeMobileImage: true,
     }));
   };
 
@@ -333,8 +485,21 @@ const Banners = () => {
       }
 
       if (form.imageFile) {
-        const optimized = await compressWideBanner(form.imageFile);
+        const optimized = await compressBannerImage(form.imageFile, 1800, 0.84);
         formData.append("image", optimized);
+      }
+
+      if (form.removeMobileImage) {
+        formData.append("removeMobileImage", "true");
+      }
+
+      if (form.mobileImageFile) {
+        const optimizedMobile = await compressBannerImage(
+          form.mobileImageFile,
+          1080,
+          0.84
+        );
+        formData.append("mobileImage", optimizedMobile);
       }
 
       if (editingBanner) {
@@ -443,6 +608,8 @@ const Banners = () => {
       : banners.filter((b) => b.placement === placementFilter);
 
   const previewUrl = form.imagePreview || form.existingImageUrl || "";
+  const mobilePreviewUrl =
+    form.mobileImagePreview || form.existingMobileImageUrl || "";
 
   if (loading) {
     return <Loader text="Loading storefront banners..." />;
@@ -461,7 +628,8 @@ const Banners = () => {
           </h2>
           <p className="mt-1 text-xs text-[#626560]">
             Add 1 banner for a static hero, or 2+ banners on the same page to
-            automatically turn on a slider. Image is optional.
+            automatically turn on a slider. Desktop &amp; Mobile images are both
+            optional.
           </p>
         </div>
 
@@ -585,16 +753,22 @@ const Banners = () => {
                 : banner.placement;
             const slidesInSameSlot = activeCountBySlot[slotKey] || 0;
 
-            const categoryTag = banner.category
-              ? banner.category.parentCategory?.name
-                ? `${banner.category.parentCategory.name} → ${banner.category.name}`
-                : banner.category.name
+            const catId = getRefId(banner.category);
+            const categoryTag = catId
+              ? categoryLabelMap.get(catId) ||
+                (banner.category?.parentCategory?.name
+                  ? `${banner.category.parentCategory.name} › ${banner.category.name}`
+                  : banner.category?.name || "")
               : "";
 
             const hasBtn1 =
               banner.primaryButtonText && banner.primaryButtonLink;
             const hasBtn2 =
               banner.secondaryButtonText && banner.secondaryButtonLink;
+
+            const hasDesktopImg = Boolean(banner.image?.url);
+            const hasMobileImg = Boolean(banner.mobileImage?.url);
+            const cardBgImg = banner.image?.url || banner.mobileImage?.url || "";
 
             return (
               <div
@@ -606,10 +780,10 @@ const Banners = () => {
                 }`}
               >
                 <div className="relative aspect-[16/6] w-full overflow-hidden bg-[#1F201F]">
-                  {banner.image?.url && (
+                  {cardBgImg && (
                     <>
                       <img
-                        src={banner.image.url}
+                        src={cardBgImg}
                         alt={banner.title}
                         className="h-full w-full object-cover"
                       />
@@ -633,10 +807,19 @@ const Banners = () => {
                     )}
                   </div>
 
-                  <div className="absolute top-3 right-3 flex items-center gap-1.5">
-                    {!banner.image?.url && (
+                  <div className="absolute top-3 right-3 flex flex-wrap items-center justify-end gap-1.5">
+                    {!hasDesktopImg && !hasMobileImg && (
                       <span className="rounded-full border border-[#FAF6F0]/25 bg-[#1F201F]/90 px-2.5 py-1 text-[10px] font-semibold text-[#B4AB99]">
                         Solid BG
+                      </span>
+                    )}
+                    {hasMobileImg && (
+                      <span
+                        title="Custom mobile banner uploaded"
+                        className="inline-flex items-center gap-1 rounded-full border border-[#FAF6F0]/25 bg-[#1F201F]/90 px-2.5 py-1 text-[10px] font-semibold text-[#FAF6F0]"
+                      >
+                        <Smartphone className="h-3 w-3 text-[#B4AB99]" />
+                        <span>Mobile</span>
                       </span>
                     )}
                     {banner.isActive && slidesInSameSlot >= 2 && (
@@ -805,35 +988,43 @@ const Banners = () => {
                   className="w-full rounded-xl border border-[#B4AB99]/60 bg-white px-3.5 py-2.5 text-sm text-[#1F201F] outline-none focus:border-[#72271D]"
                 >
                   <option value="">Choose Category...</option>
-                  <optgroup label="Main Categories">
-                    {mainCategories.map((m) => (
-                      <option key={m._id} value={m._id}>
-                        {m.name}
-                      </option>
-                    ))}
-                  </optgroup>
-                  {subCategories.length > 0 && (
-                    <optgroup label="Subcategories">
-                      {subCategories.map((s) => (
-                        <option key={s._id} value={s._id}>
-                          {s.parentCategory?.name
-                            ? `${s.parentCategory.name} → ${s.name}`
-                            : s.name}
+                  {categoryTree.map((main) => (
+                    <optgroup key={main._id} label={main.name}>
+                      <option value={main._id}>{main.name} (Main Page)</option>
+
+                      {main.headings.map((h) => [
+                        <option key={h._id} value={h._id}>
+                          {"\u00A0\u00A0▸ "}
+                          {main.name} › {h.name} (Section)
+                        </option>,
+                        ...h.realItems.map((sub) => (
+                          <option key={sub._id} value={sub._id}>
+                            {"\u00A0\u00A0\u00A0\u00A0• "}
+                            {main.name} › {h.name} › {sub.name}
+                          </option>
+                        )),
+                      ])}
+
+                      {main.directLinks.map((sub) => (
+                        <option key={sub._id} value={sub._id}>
+                          {"\u00A0\u00A0• "}
+                          {main.name} › {sub.name}
                         </option>
                       ))}
                     </optgroup>
-                  )}
+                  ))}
                 </select>
               </div>
             )}
           </div>
 
-          {/* Optional Wide Image Upload Picker */}
+          {/* Optional Desktop Wide Image Upload Picker */}
           <div className="rounded-xl border border-[#B4AB99]/45 bg-[#FAF6F0]/60 p-3.5">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-[11px] font-bold uppercase tracking-[0.12em] text-[#1F201F]">
-                  Banner Image (Optional)
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#1F201F]">
+                  <Monitor className="h-3.5 w-3.5 text-[#72271D]" />
+                  <span>Desktop Banner Image (Optional)</span>
                 </p>
                 <p className="text-[11px] text-[#626560]">
                   Leave empty to use solid Maison dark background (#1F201F) with
@@ -870,7 +1061,7 @@ const Banners = () => {
               <div className="relative aspect-[16/6] w-full overflow-hidden rounded-xl border border-[#B4AB99]/50 bg-[#1F201F]">
                 <img
                   src={previewUrl}
-                  alt="Banner preview"
+                  alt="Desktop banner preview"
                   className="h-full w-full object-cover"
                 />
               </div>
@@ -887,6 +1078,80 @@ const Banners = () => {
                   type="file"
                   accept="image/*"
                   onChange={handleImagePick}
+                  className="hidden"
+                />
+              </label>
+            )}
+          </div>
+
+          {/* Optional Mobile Portrait Image Upload Picker */}
+          <div className="rounded-xl border border-[#B4AB99]/45 bg-[#FAF6F0]/60 p-3.5">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-[0.12em] text-[#1F201F]">
+                  <Smartphone className="h-3.5 w-3.5 text-[#72271D]" />
+                  <span>Mobile Banner Image (Optional)</span>
+                </p>
+                <p className="text-[11px] text-[#626560]">
+                  Shown on phones (&lt;768px). If empty, storefront automatically
+                  uses the Desktop banner.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {mobilePreviewUrl && (
+                  <button
+                    type="button"
+                    onClick={handleRemoveMobileImage}
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-[#72271D]/35 bg-white px-3 py-2 text-[11px] font-semibold text-[#72271D] transition hover:bg-[#72271D] hover:text-[#FAF6F0]"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                    <span>Remove</span>
+                  </button>
+                )}
+
+                <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg bg-[#1F201F] px-3.5 py-2 text-[11px] font-semibold text-[#FAF6F0] transition hover:bg-[#72271D]">
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>
+                    {mobilePreviewUrl ? "Change Mobile" : "Add Mobile"}
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleMobileImagePick}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+            </div>
+
+            {mobilePreviewUrl ? (
+              <div className="flex justify-center rounded-xl border border-[#B4AB99]/40 bg-[#1F201F]/5 p-3">
+                <div className="relative aspect-[3/4] h-52 overflow-hidden rounded-xl border border-[#B4AB99]/60 bg-[#1F201F] shadow-sm">
+                  <img
+                    src={mobilePreviewUrl}
+                    alt="Mobile banner preview"
+                    className="h-full w-full object-cover"
+                  />
+                </div>
+              </div>
+            ) : (
+              <label className="flex cursor-pointer items-center justify-center gap-3 rounded-xl border border-dashed border-[#B4AB99]/70 bg-white px-4 py-4 text-center transition hover:border-[#72271D]">
+                <Smartphone className="h-5 w-5 shrink-0 text-[#72271D]" />
+                <div className="text-left">
+                  <p className="text-xs font-semibold text-[#1F201F]">
+                    {previewUrl
+                      ? "Auto-fallback to Desktop Banner on mobile (Click to upload portrait photo)"
+                      : "Optional portrait photo for mobile screens"}
+                  </p>
+                  <p className="text-[11px] text-[#626560]">
+                    PNG, JPG, WEBP · Recommended 900×1200 px (3:4 portrait)
+                  </p>
+                </div>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handleMobileImagePick}
                   className="hidden"
                 />
               </label>
@@ -982,10 +1247,18 @@ const Banners = () => {
                   }
                   className="w-full rounded-xl border border-[#B4AB99]/60 bg-[#FAF6F0]/50 px-3 py-2 text-xs text-[#1F201F] outline-none focus:border-[#72271D] focus:bg-white"
                 >
-                  {destinationOptions.map((opt, idx) => (
-                    <option key={`btn1-${opt.value}-${idx}`} value={opt.value}>
-                      {opt.label}
-                    </option>
+                  <option value="">None (Button Hidden)</option>
+                  {destinationGroups.map((group) => (
+                    <optgroup key={`btn1-${group.label}`} label={group.label}>
+                      {group.options.map((opt, idx) => (
+                        <option
+                          key={`btn1-${opt.value}-${idx}`}
+                          value={opt.value}
+                        >
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </div>
@@ -1025,10 +1298,18 @@ const Banners = () => {
                   }
                   className="w-full rounded-xl border border-[#B4AB99]/60 bg-[#FAF6F0]/50 px-3 py-2 text-xs text-[#1F201F] outline-none focus:border-[#72271D] focus:bg-white"
                 >
-                  {destinationOptions.map((opt, idx) => (
-                    <option key={`btn2-${opt.value}-${idx}`} value={opt.value}>
-                      {opt.label}
-                    </option>
+                  <option value="">None (Button Hidden)</option>
+                  {destinationGroups.map((group) => (
+                    <optgroup key={`btn2-${group.label}`} label={group.label}>
+                      {group.options.map((opt, idx) => (
+                        <option
+                          key={`btn2-${opt.value}-${idx}`}
+                          value={opt.value}
+                        >
+                          {opt.label}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
                 </select>
               </div>

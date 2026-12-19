@@ -656,27 +656,55 @@ const Home = () => {
                   banner.primaryButtonText && banner.primaryButtonLink;
                 const hasSecondaryBtn =
                   banner.secondaryButtonText && banner.secondaryButtonLink;
+                const desktopImg = banner.image?.url || "";
+                const mobileImg = banner.mobileImage?.url || "";
 
                 return (
                   <SwiperSlide
                     key={banner._id}
-                    className="relative h-full w-full"
+                    className="relative h-full w-full bg-[#1F201F]"
                   >
-                    {banner.image?.url && (
-                      <img
-                        src={banner.image.url}
-                        alt={banner.title}
-                        loading="eager"
-                        style={{
-                          transform: isActive ? "scale(1.08)" : "scale(1)",
-                          transition: "transform 7000ms ease-out",
-                          willChange: "transform",
-                        }}
-                        className="absolute inset-0 h-full w-full object-cover object-center"
-                      />
-                    )}
-                    <div className="absolute inset-0 bg-gradient-to-r from-[#1F201F]/92 via-[#1F201F]/62 to-[#1F201F]/25" />
-                    <div className="absolute inset-0 bg-gradient-to-t from-[#1F201F]/75 via-transparent to-transparent" />
+                    {desktopImg ? (
+                      <>
+                        <picture className="absolute inset-0 block h-full w-full">
+                          {mobileImg && (
+                            <source
+                              media="(max-width: 767px)"
+                              srcSet={mobileImg}
+                            />
+                          )}
+                          <img
+                            src={desktopImg}
+                            alt={banner.title}
+                            loading="eager"
+                            style={{
+                              transform: isActive ? "scale(1.08)" : "scale(1)",
+                              transition: "transform 7000ms ease-out",
+                              willChange: "transform",
+                            }}
+                            className="h-full w-full object-cover object-center"
+                          />
+                        </picture>
+                        <div className="absolute inset-0 bg-gradient-to-r from-[#1F201F]/92 via-[#1F201F]/62 to-[#1F201F]/25" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#1F201F]/75 via-transparent to-transparent" />
+                      </>
+                    ) : mobileImg ? (
+                      <>
+                        <img
+                          src={mobileImg}
+                          alt={banner.title}
+                          loading="eager"
+                          style={{
+                            transform: isActive ? "scale(1.08)" : "scale(1)",
+                            transition: "transform 7000ms ease-out",
+                            willChange: "transform",
+                          }}
+                          className="absolute inset-0 h-full w-full object-cover object-center md:hidden"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-r from-[#1F201F]/92 via-[#1F201F]/62 to-[#1F201F]/25 md:hidden" />
+                        <div className="absolute inset-0 bg-gradient-to-t from-[#1F201F]/75 via-transparent to-transparent md:hidden" />
+                      </>
+                    ) : null}
 
                     <div className="relative z-10 mx-auto flex h-full max-w-[1320px] items-center px-4 pb-16 sm:px-6 sm:pb-0 lg:px-8">
                       <div
@@ -2248,3 +2276,4 @@ const Home = () => {
 };
 
 export default Home;
+
